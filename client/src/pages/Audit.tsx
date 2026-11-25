@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { TwinData } from '../hooks/useTwin';
 import type { Connection } from '../lib/types';
 import { TASK_STATE_LABEL } from '../lib/types';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/toastContext';
 
 interface AuditProps {
   data: TwinData;

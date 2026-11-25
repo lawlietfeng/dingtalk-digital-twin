@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { TwinData } from '../hooks/useTwin';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/toastContext';
 
 const SAMPLE_MEMORIES = [
   { title: '产品 A 负责人可能变更', badge: 'blue', badgeLabel: '冲突', copy: '张三 → 李四', evidence: '依据：12 次会议邀请 · 37 条聊天记录' },

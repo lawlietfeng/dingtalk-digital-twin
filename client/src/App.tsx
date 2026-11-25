@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { AppShell, type PageKey } from './components/AppShell';
-import { ToastProvider, useToast } from './components/Toast';
+import { ToastProvider } from './components/Toast';
+import { useToast } from './hooks/toastContext';
 import { useTheme } from './hooks/useTheme';
 import { useTwin } from './hooks/useTwin';
 import { TwinApi } from './lib/api';
@@ -14,6 +16,8 @@ import { Memory } from './pages/Memory';
 import { Tasks } from './pages/Tasks';
 
 const CONNECTION_KEY = 'lawliet-connection';
+
+const IS_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 function loadConnection(): Connection | null {
   try {
@@ -43,6 +47,7 @@ function Root() {
   const [page, setPage] = useState<PageKey>('dashboard');
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
+  const [resolving, setResolving] = useState(IS_TAURI);
   const [modelReady, setModelReady] = useState(() => Boolean(window.localStorage.getItem('lawliet-model-config')));
   const pageRef = useRef<HTMLDivElement>(null);
 
@@ -60,6 +65,43 @@ function Root() {
   }, []);
 
   useEffect(() => {
+    if (!IS_TAURI) return;
+    let alive = true;
+    const run = async () => {
+      try {
+        const info = await invoke<{ base_url: string; token: string }>('bootstrap');
+        const candidate: Connection = { baseUrl: info.base_url, token: info.token };
+        const probe = new TwinApi(candidate.baseUrl, candidate.token);
+        for (let attempt = 0; attempt < 24; attempt += 1) {
+          if (!alive) return;
+          try {
+            await probe.health();
+            if (!alive) return;
+            setConnection(candidate);
+            setResolving(false);
+            return;
+          } catch {
+            await new Promise((resolve) => window.setTimeout(resolve, 500));
+          }
+        }
+        if (alive) {
+          setConnectError('本地服务启动超时，请检查 38080 端口是否被占用。');
+          setResolving(false);
+        }
+      } catch (error) {
+        if (alive) {
+          setConnectError(error instanceof Error ? error.message : '无法启动本地服务');
+          setResolving(false);
+        }
+      }
+    };
+    void run();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const timer = window.setTimeout(() => revealPage(pageRef.current), 40);
     return () => window.clearTimeout(timer);
   }, [page, data.loading]);
@@ -68,6 +110,29 @@ function Root() {
     setSelectedTask(taskId);
     setPage('tasks');
   }, []);
+
+  if (resolving) {
+    return (
+      <div className="connect-shell">
+        <div className="wash wash-a" />
+        <div className="wash wash-b" />
+        <div className="connect-card">
+          <div className="brand connect-brand">
+            <div className="brand-mark" aria-hidden="true" />
+            <div>
+              <div className="brand-name">Lawliet</div>
+              <div className="brand-sub">钉钉数字分身 · 开发者预览版</div>
+            </div>
+          </div>
+          <h1>正在启动本地服务</h1>
+          <p className="connect-copy">首次启动会生成独立安装令牌，并在本机启动服务。通常只需要几秒。</p>
+          <div className="startup-bar">
+            <span />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!connection) {
     return (

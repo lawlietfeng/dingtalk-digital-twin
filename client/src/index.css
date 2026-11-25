@@ -258,3 +258,32 @@
     padding-top: 28px;
   }
 }
+/* 启动进度 */
+.startup-bar {
+  height: 6px;
+  margin-top: 26px;
+  border-radius: 999px;
+  background: var(--line-faint);
+  overflow: hidden;
+}
+
+.startup-bar span {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(95, 156, 188, 0.7), rgba(140, 197, 168, 0.72));
+  animation: startup-slide 1.15s ease-in-out infinite;
+}
+
+@keyframes startup-slide {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(340%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-bar span {
+    width: 100%;
+    animation: none;
+  }
+}

@@ -19,3 +19,4 @@
 # Node
 /client/node_modules/
 /client/dist/
+/client/src-tauri/binaries/

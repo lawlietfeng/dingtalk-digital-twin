@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { TwinData } from '../hooks/useTwin';
 import type { ModelConfig } from '../lib/types';
 import { Modal } from '../components/Modal';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/toastContext';
 
 const MODEL_KEY = 'lawliet-model-config';
 const PERMISSION_KEY = 'lawliet-workspace-permission';

@@ -1,13 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { toastIn, toastOut } from '../lib/motion';
-
-type ToastFn = (message: string) => void;
-
-const ToastContext = createContext<ToastFn>(() => {});
-
-export function useToast(): ToastFn {
-  return useContext(ToastContext);
-}
+import { ToastContext } from '../hooks/toastContext';
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState<string | null>(null);

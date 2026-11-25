@@ -29,30 +29,23 @@
 
 ## 本地运行
 
-最快方式：双击 `scripts\start-preview.cmd`。它会检查 DWS 授权、启动本地服务并打开桌面客户端。
+### 桌面端（推荐）
 
-手动启动时，先确认 DWS 已授权：
+安装并打开 `Lawliet Digital Twin` 后，客户端会自动：
+
+1. 在 `%LOCALAPPDATA%\com.lawliet.digitaltwin` 生成随机安装令牌
+2. 启动内置的 twin-service
+3. 自动连接并进入状态首页
+4. 关闭客户端时停止服务
+
+无需手动开终端。开发阶段仍然需要本机已安装并授权 DWS：
 
 ```powershell
 dws auth status -f json
-dws doctor --json
+dws auth login --device
 ```
 
-启动服务端：
-
-```powershell
-$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
-
-cargo run -p twin-service -- `
-  --bind 127.0.0.1:38080 `
-  --token dev-token `
-  --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
-  --workspace-root "D:\lawliet\dingtalk-digital-twin\work\workspaces" `
-  --listen-im `
-  --auto-propose-messages
-```
-
-启动客户端开发模式：
+### 开发模式
 
 ```powershell
 cd client
@@ -60,14 +53,31 @@ npm install
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173`，服务地址填 `http://127.0.0.1:38080`，令牌填启动参数里的值（开发默认 `dev-token`）。
+浏览器打开 `http://127.0.0.1:5173`，手动启动服务：
 
-打包桌面端：
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+
+cargo run -p twin-service -- `
+  --bind 127.0.0.1:38080 `
+  --token dev-token `
+  --data-dir data `
+  --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
+  --workspace-root "D:\lawliet\dingtalk-digital-twin\work\workspaces" `
+  --listen-im `
+  --auto-propose-messages
+```
+
+### 打包
 
 ```powershell
 cd client
 npx tauri build --debug
 ```
+
+安装包输出：`client\src-tauri\target\debug\bundle\nsis\`
+
+构建前会自动编译 twin-service 并复制为 Tauri sidecar。
 
 ## 核心边界
 

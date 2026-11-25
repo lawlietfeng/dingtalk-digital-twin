@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { TwinApi } from '../lib/api';
 import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type RiskLevel, type Task, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
-import { useToast } from '../components/Toast';
+import { useToast } from '../hooks/toastContext';
 
 interface TasksProps {
   api: TwinApi;

@@ -22,7 +22,7 @@ use twin_events::{EventBus, EventEnvelope};
 use twin_gateway::{DingTalkGateway, SendMessageRequest};
 use twin_memory::{GrafeoMemoryStore, MemoryStore};
 use twin_risk::{RiskEngine, RiskRequest};
-use twin_tasks::{InMemoryTaskStore, ProposalDraft, TaskStore, TaskStoreError};
+use twin_tasks::{FileTaskStore, ProposalDraft, TaskStore, TaskStoreError};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -37,6 +37,8 @@ struct Args {
     token: String,
     #[arg(long, env = "DWS_BIN", default_value = "dws.exe")]
     dws_bin: String,
+    #[arg(long, env = "TWIN_DATA_DIR", default_value = "data")]
+    data_dir: PathBuf,
     #[arg(long, env = "TWIN_WORKSPACE_ROOT", default_value = "work/workspaces")]
     workspace_root: PathBuf,
     #[arg(long, default_value_t = false)]
@@ -50,7 +52,7 @@ struct AppState {
     token: String,
     started_at: DateTime<Utc>,
     memory: Arc<GrafeoMemoryStore>,
-    tasks: Arc<InMemoryTaskStore>,
+    tasks: Arc<FileTaskStore>,
     risk: Arc<RiskEngine>,
     workspace_root: PathBuf,
     events: EventBus,
@@ -163,6 +165,12 @@ fn task_error(error: TaskStoreError) -> ApiError {
             StatusCode::INTERNAL_SERVER_ERROR,
             "INTERNAL_ERROR",
             "task store lock poisoned",
+            false,
+        ),
+        TaskStoreError::Io(message) | TaskStoreError::Serialize(message) => ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "TASK_STORE_ERROR",
+            message,
             false,
         ),
     }
@@ -997,7 +1005,10 @@ async fn main() -> anyhow::Result<()> {
         token: args.token.clone(),
         started_at: Utc::now(),
         memory: Arc::new(GrafeoMemoryStore::default()),
-        tasks: Arc::new(InMemoryTaskStore::default()),
+        tasks: Arc::new(
+            FileTaskStore::open(args.data_dir.join("tasks.json"))
+                .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,
+        ),
         risk: Arc::new(RiskEngine::new()),
         workspace_root: args.workspace_root,
         events: EventBus::default(),

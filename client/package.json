@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-sidecar.ps1 && npm run build",
     "lint": "oxlint",
     "preview": "vite preview"
   },

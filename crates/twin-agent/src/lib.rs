@@ -63,12 +63,62 @@ pub enum AgentError {
     InvalidOutput(String),
 }
 
+/// 解析 codex 可执行文件位置。
+///
+/// 桌面端进程不一定继承开发终端里的 PATH，因此按顺序查找：
+/// 1. CODEX_BIN 环境变量
+/// 2. PATH 中的 codex
+/// 3. `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`
+/// 4. `%APPDATA%\npm\codex.cmd`
+pub fn resolve_codex_binary() -> std::ffi::OsString {
+    if let Ok(value) = std::env::var("CODEX_BIN")
+        && !value.trim().is_empty()
+    {
+        return value.into();
+    }
+    let path_probe = Command::new("codex").arg("--version").output();
+    if path_probe
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+    {
+        return "codex".into();
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let dir = std::path::PathBuf::from(local)
+            .join("OpenAI")
+            .join("Codex")
+            .join("bin");
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let mut candidates: Vec<std::path::PathBuf> = entries
+                .flatten()
+                .map(|entry| entry.path().join("codex.exe"))
+                .filter(|path| path.exists())
+                .collect();
+            candidates.sort();
+            if let Some(path) = candidates.pop() {
+                return path.into_os_string();
+            }
+        }
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let cmd = std::path::PathBuf::from(appdata)
+            .join("npm")
+            .join("codex.cmd");
+        if cmd.exists() {
+            return cmd.into_os_string();
+        }
+    }
+    "codex".into()
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct CodexAdapter;
 
 impl CodexAdapter {
     pub fn detect(&self) -> AgentInfo {
-        let output = Command::new("codex").arg("--version").output();
+        let output = Command::new(resolve_codex_binary())
+            .arg("--version")
+            .output();
         match output {
             Ok(output) if output.status.success() => AgentInfo {
                 id: "codex".to_string(),
@@ -142,7 +192,7 @@ impl CodexAdapter {
 
     pub async fn run(&self, request: CodexRunRequest) -> Result<CodexRunResult, AgentError> {
         let args = self.build_args(&request)?;
-        let output = tokio::process::Command::new("codex")
+        let output = tokio::process::Command::new(resolve_codex_binary())
             .args(args)
             .output()
             .await

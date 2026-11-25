@@ -1,0 +1,21 @@
+# Rust
+/target
+
+# Local runtime data
+/data
+/work/
+.env
+*.log
+
+# Secrets and local configuration
+*.secret
+*.token
+.DS_Store
+
+# Tauri
+/client/src-tauri/target/
+/client/src-tauri/gen/
+
+# Node
+/client/node_modules/
+/client/dist/

@@ -1,0 +1,140 @@
+import { useMemo } from 'react';
+import type { TwinData } from '../hooks/useTwin';
+import type { Connection } from '../lib/types';
+import { TASK_STATE_LABEL } from '../lib/types';
+import { useToast } from '../components/Toast';
+
+interface AuditProps {
+  data: TwinData;
+  connection: Connection;
+  onDisconnect: () => void;
+  onRefresh: () => void;
+}
+
+function download(name: string, content: string, type = 'application/json') {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function Audit({ data, connection, onDisconnect, onRefresh }: AuditProps) {
+  const toast = useToast();
+  const events = useMemo(() => data.events.slice(0, 12), [data.events]);
+  const completed = data.tasks.filter((task) => task.state === 'completed').length;
+  const review = data.tasks.filter((task) => task.state === 'awaiting_review').length;
+  const failed = data.tasks.filter((task) => task.state === 'failed').length;
+
+  function exportAll() {
+    download(
+      `lawliet-export-${Date.now()}.json`,
+      JSON.stringify({ exportedAt: new Date().toISOString(), tasks: data.tasks, events: data.events, memory: data.memory }, null, 2),
+    );
+    toast('已导出任务、事件和记忆统计。');
+  }
+
+  function backup() {
+    download(
+      `lawliet-backup-${Date.now()}.json`,
+      JSON.stringify({ version: 1, createdAt: new Date().toISOString(), model: window.localStorage.getItem('lawliet-model-config'), permission: window.localStorage.getItem('lawliet-workspace-permission'), tasks: data.tasks }, null, 2),
+    );
+    toast('已创建本地备份文件。');
+  }
+
+  return (
+    <>
+      <div className="stats-grid">
+        <article className="stat-card stagger-in"><div className="stat-label">任务总数</div><div className="stat-value" data-count={data.tasks.length}>0</div><div className="stat-note">本机任务存储</div></article>
+        <article className="stat-card stagger-in"><div className="stat-label">已完成</div><div className="stat-value" data-count={completed}>0</div><div className="stat-note">验收通过</div></article>
+        <article className="stat-card stagger-in"><div className="stat-label">待验收</div><div className="stat-value" data-count={review}>0</div><div className="stat-note">需要你确认</div></article>
+        <article className="stat-card stagger-in"><div className="stat-label">失败</div><div className="stat-value" data-count={failed}>0</div><div className="stat-note">不自动重试，等你指令</div></article>
+      </div>
+
+      <div className="audit-layout">
+        <section className="panel stagger-in">
+          <div className="panel-header">
+            <div><h2>操作记录</h2><p>动作、依据、确认人、结果和证据</p></div>
+            <button className="text-link" type="button" onClick={exportAll}>导出</button>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr><th>时间</th><th>任务</th><th>状态</th><th>风险</th><th>结果</th></tr>
+              </thead>
+              <tbody>
+                {data.tasks.length === 0 ? (
+                  <tr><td colSpan={5}>暂无任务记录。</td></tr>
+                ) : (
+                  data.tasks.slice(0, 8).map((task) => (
+                    <tr key={task.task_id}>
+                      <td>{new Date(task.updated_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</td>
+                      <td className="strong">{task.title}</td>
+                      <td>{TASK_STATE_LABEL[task.state]}</td>
+                      <td>{task.risk_level.toUpperCase()}</td>
+                      <td><span className={`badge ${task.state === 'completed' ? 'sage' : task.state === 'failed' ? 'blue' : 'neutral'}`}>{TASK_STATE_LABEL[task.state]}</span></td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="panel-header" style={{ marginTop: 24 }}>
+            <div><h2>实时事件</h2><p>WebSocket 推送，最近 12 条</p></div>
+            <span className={`badge ${data.connected ? 'sage' : 'neutral'}`}>{data.connected ? '已连接' : '未连接'}</span>
+          </div>
+          <div className="event-list">
+            {events.length === 0 ? (
+              <div className="empty-state">还没有事件。收到钉钉消息或执行任务后，这里会实时出现记录。</div>
+            ) : (
+              events.map((event, index) => (
+                <div className="event-row" key={`${event.at}-${index}`}>
+                  <span className="event-type">{event.type}</span>
+                  <span className="event-time">{new Date(event.at).toLocaleTimeString('zh-CN')}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section className="panel stagger-in">
+          <div className="panel-header">
+            <div><h2>本地存储</h2><p>永久保留模式</p></div>
+            <span className="badge neutral">无遥测</span>
+          </div>
+          <div className="storage-segments" aria-label="存储占用">
+            <span className="segment seg-1" style={{ width: '16%' }} />
+            <span className="segment seg-2" style={{ width: '42%' }} />
+            <span className="segment seg-3" style={{ width: '13%' }} />
+            <span className="segment seg-4" style={{ width: '25%' }} />
+            <span className="segment seg-5" style={{ width: '4%' }} />
+          </div>
+          <div className="storage-list">
+            <div className="storage-item"><span className="storage-name"><span className="storage-dot seg-1" />图数据库</span><span>{data.memory?.nodes ?? 0} 节点</span></div>
+            <div className="storage-item"><span className="storage-name"><span className="storage-dot seg-2" />关系</span><span>{data.memory?.edges ?? 0} 条</span></div>
+            <div className="storage-item"><span className="storage-name"><span className="storage-dot seg-3" />任务记录</span><span>{data.tasks.length} 条</span></div>
+            <div className="storage-item"><span className="storage-name"><span className="storage-dot seg-4" />事件</span><span>{data.events.length} 条</span></div>
+            <div className="storage-item"><span className="storage-name"><span className="storage-dot seg-5" />审计与备份</span><span>本地</span></div>
+          </div>
+          <div className="detail-actions">
+            <button className="button small" type="button" onClick={() => { onRefresh(); toast('已刷新本地数据。'); }}>刷新数据</button>
+            <button className="button small" type="button" onClick={backup}>立即备份</button>
+          </div>
+          <div className="setting-list">
+            <div className="setting-row"><span>本地服务</span><span className="setting-value">{connection.baseUrl}</span></div>
+            <div className="setting-row"><span>访问方式</span><span className="setting-value">仅回环地址 · 令牌已配对</span></div>
+            <div className="setting-row"><span>安装令牌</span><span className="setting-value">{connection.token.slice(0, 6)}••••</span></div>
+            <div className="setting-row"><span>更新通道</span><span className="setting-value">开发者预览版</span></div>
+            <div className="setting-row"><span>代码签名</span><span className="setting-value">未签名</span></div>
+          </div>
+          <div className="detail-actions">
+            <button className="button ghost" type="button" onClick={onDisconnect}>断开连接</button>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}

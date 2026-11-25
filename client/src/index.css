@@ -1,0 +1,260 @@
+@import './styles/theme.css';
+
+/* 由 React 控制动效，移除 CSS 过渡冲突 */
+.meter-fill {
+  transition: none;
+}
+
+.js .stagger-in {
+  opacity: 1;
+}
+
+.toast {
+  pointer-events: none;
+}
+
+.icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+/* 空状态 */
+.empty-state {
+  padding: 22px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 18px;
+  background: var(--surface-faint);
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--ink-soft);
+}
+
+.empty-state .button {
+  margin-top: 14px;
+}
+
+.inline-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid rgba(95, 156, 188, 0.24);
+  border-radius: 16px;
+  background: rgba(95, 156, 188, 0.08);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--blue-deep);
+}
+
+/* 表单 */
+.field-label {
+  display: grid;
+  gap: 7px;
+  margin-top: 14px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.field-input,
+.field-area,
+.field-select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-strong);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  outline: none;
+}
+
+.field-input:focus,
+.field-area:focus,
+.field-select:focus {
+  border-color: rgba(95, 156, 188, 0.5);
+  box-shadow: 0 0 0 3px rgba(95, 156, 188, 0.14);
+}
+
+.field-area {
+  margin-top: 12px;
+  resize: vertical;
+  line-height: 1.7;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.form-hint {
+  margin-top: 12px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.modal-body {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--ink-soft);
+}
+
+.modal-body .field-label {
+  color: var(--ink-soft);
+}
+
+/* 模型配置 */
+.model-form {
+  display: grid;
+}
+
+/* 关系图空状态 */
+.graph-empty {
+  display: flex;
+  min-height: 390px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 30px;
+  text-align: center;
+}
+
+.graph-empty-title {
+  font-size: 20px;
+}
+
+.graph-empty p {
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+/* 事件列表 */
+.event-list {
+  display: grid;
+  gap: 6px;
+}
+
+.event-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-faint);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.event-type {
+  color: var(--blue-deep);
+}
+
+.event-time {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+/* 连接页 */
+.connect-shell {
+  position: relative;
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 40px 20px;
+  overflow: hidden;
+}
+
+.connect-card {
+  position: relative;
+  z-index: 2;
+  width: min(520px, 100%);
+  padding: clamp(24px, 4vw, 42px);
+  border: 1px solid rgba(95, 156, 188, 0.2);
+  border-radius: 32px;
+  background:
+    radial-gradient(ellipse at 88% 4%, rgba(140, 197, 168, 0.14), transparent 55%),
+    radial-gradient(ellipse at 4% 92%, rgba(95, 156, 188, 0.14), transparent 55%),
+    var(--surface-strong);
+  box-shadow: var(--shadow);
+}
+
+.connect-brand {
+  margin-bottom: 26px;
+}
+
+.connect-card h1 {
+  font-size: clamp(26px, 3.2vw, 34px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
+.connect-copy {
+  margin: 12px 0 8px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.connect-button {
+  width: 100%;
+  margin-top: 22px;
+  justify-content: center;
+}
+
+.connect-error {
+  margin-top: 16px;
+  padding: 11px 14px;
+  border: 1px solid rgba(95, 156, 188, 0.28);
+  border-radius: 12px;
+  background: rgba(95, 156, 188, 0.1);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--blue-deep);
+}
+
+.connect-help {
+  margin-top: 22px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.connect-help summary {
+  cursor: pointer;
+  color: var(--blue-deep);
+}
+
+.connect-help p {
+  margin-top: 10px;
+  color: var(--muted);
+}
+
+.connect-help code {
+  display: block;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-faint);
+  font-size: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* 窄屏补充 */
+@media (max-width: 900px) {
+  .connect-shell {
+    align-items: start;
+    padding-top: 28px;
+  }
+}

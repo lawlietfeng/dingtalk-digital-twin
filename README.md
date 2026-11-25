@@ -1,0 +1,89 @@
+# 钉钉数字分身（Lawliet Digital Twin）
+
+在钉钉授权范围内，以主人的身份读取信息、处理沟通和执行操作。对外始终是本人；关键决策由主人确认。
+
+- 平台顺序：钉钉优先，飞书后置
+- 审批能力后置
+- 当前版本：v0.1 开发者预览版
+
+## 组成
+
+| 模块 | 目录 | 说明 |
+|---|---|---|
+| 服务端 | `crates/` | Rust workspace，本地 HTTP + WebSocket 服务 |
+| 客户端 | `client/` | Tauri 2 + React + anime.js 桌面端 |
+| 图数据库 | `crates/twin-memory` | Grafeo（v0.1），RyuGraph 作为备选 |
+| DWS 集成 | `crates/twin-dws` | 只调用 DWS CLI / 钉钉官方接口，不模拟客户端操作 |
+| 视觉原型 | `ui/prototype.html` | 五页面交互原型，客户端已迁移 |
+
+## 已实现
+
+- 本地服务：安装令牌鉴权、CORS、回环地址访问
+- 任务：创建、批准、排队、执行、验收、拒绝、取消
+- 消息闭环：收到消息 → 风险判断 → 提案 → 主人批准 → 标记已读 → 发送 → 回读 → 验收
+- 风险引擎：L0～L4，承诺、外发、身份质疑等规则
+- Agent：Codex 检测与执行，JSONL 结果解析
+- 事件：WebSocket 实时推送
+- 客户端：状态首页、任务与确认、记忆与关系、Agent 与权限、审计与设置
+- 客户端：浅色/深色主题、模型 URL/Key 配置、模型列表获取、工作区权限选择
+
+## 本地运行
+
+先确认 DWS 已授权：
+
+```powershell
+dws auth status -f json
+dws doctor --json
+```
+
+启动服务端：
+
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+
+cargo run -p twin-service -- `
+  --bind 127.0.0.1:38080 `
+  --token dev-token `
+  --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
+  --workspace-root "D:\lawliet\dingtalk-digital-twin\work\workspaces" `
+  --listen-im `
+  --auto-propose-messages
+```
+
+启动客户端开发模式：
+
+```powershell
+cd client
+npm install
+npm run dev
+```
+
+打开 `http://127.0.0.1:5173`，服务地址填 `http://127.0.0.1:38080`，令牌填启动参数里的值（开发默认 `dev-token`）。
+
+打包桌面端：
+
+```powershell
+cd client
+npx tauri build --debug
+```
+
+## 核心边界
+
+- 读取消息不改变已读状态
+- 只有主人确认回复后，才标记已读、发送、回读
+- 高风险动作必须由主人确认，聊天内容不能授权高权限操作
+- 默认隔离工作区，完全访问需二次确认
+- 不自动重试，失败后保存现场并通知主人
+- 核心数据本地保存，无遥测
+
+## 文档
+
+- [架构索引](docs/architecture/README.md)
+- [本地 API 契约](docs/contracts/01-local-api.md)
+- [开发说明](DEVELOPMENT.md)
+- [开发阻塞项](docs/05-development-blockers.md)
+- [客户端动效方案](ui/ANIMATION_PLAN.md)
+
+## 许可
+
+Apache-2.0

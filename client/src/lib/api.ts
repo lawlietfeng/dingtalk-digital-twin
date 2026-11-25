@@ -1,0 +1,151 @@
+import type {
+  AgentInfo,
+  ApiEnvelope,
+  ApiErrorEnvelope,
+  DwsStatus,
+  MemoryStats,
+  ServiceStatus,
+  Task,
+  TaskState,
+} from './types';
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  retryable: boolean;
+
+  constructor(status: number, code: string, message: string, retryable = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+
+function joinUrl(baseUrl: string, path: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}${path}`;
+}
+
+export class TwinApi {
+  readonly baseUrl: string;
+  readonly token: string;
+
+  constructor(baseUrl: string, token: string) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.token = token;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${this.token}`);
+    if (init.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    let response: Response;
+    try {
+      response = await fetch(joinUrl(this.baseUrl, path), { ...init, headers });
+    } catch (error) {
+      throw new ApiError(0, 'NETWORK_ERROR', error instanceof Error ? error.message : '无法连接本地服务');
+    }
+    const body = (await response.json().catch(() => null)) as
+      | ApiEnvelope<T>
+      | ApiErrorEnvelope
+      | null;
+    if (!response.ok || !body || body.ok === false) {
+      const detail = body && body.ok === false ? body.error : null;
+      throw new ApiError(
+        response.status,
+        detail?.code ?? 'HTTP_ERROR',
+        detail?.message ?? `请求失败（HTTP ${response.status}）`,
+        detail?.retryable ?? false,
+      );
+    }
+    return body.data;
+  }
+
+  async health(): Promise<{ status: string }> {
+    const response = await fetch(joinUrl(this.baseUrl, '/health'));
+    if (!response.ok) throw new ApiError(response.status, 'HEALTH_FAILED', '服务未就绪');
+    const body = (await response.json()) as { ok: boolean; data: { status: string } };
+    return body.data;
+  }
+
+  status(): Promise<ServiceStatus> {
+    return this.request<ServiceStatus>('/api/v1/status');
+  }
+
+  agents(): Promise<{ agents: AgentInfo[] }> {
+    return this.request<{ agents: AgentInfo[] }>('/api/v1/agents');
+  }
+
+  dwsStatus(): Promise<DwsStatus> {
+    return this.request<DwsStatus>('/api/v1/dws/status');
+  }
+
+  memoryStats(): Promise<MemoryStats> {
+    return this.request<MemoryStats>('/api/v1/memory/stats');
+  }
+
+  tasks(): Promise<Task[]> {
+    return this.request<Task[]>('/api/v1/tasks');
+  }
+
+  task(taskId: string): Promise<Task> {
+    return this.request<Task>(`/api/v1/tasks/${taskId}`);
+  }
+
+  createTask(input: {
+    title: string;
+    objective: string;
+    deliverable_type?: string;
+    risk_level?: string;
+    requester_id?: string;
+    owner_id?: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<Task> {
+    return this.request<Task>('/api/v1/tasks', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  transition(taskId: string, action: 'approve' | 'start' | 'submit' | 'verify' | 'reject' | 'cancel'): Promise<Task> {
+    return this.request<Task>(`/api/v1/tasks/${taskId}/${action}`, { method: 'POST' });
+  }
+
+  reply(taskId: string, content: string): Promise<{ task: Task; message: unknown }> {
+    return this.request<{ task: Task; message: unknown }>(`/api/v1/tasks/${taskId}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    });
+  }
+
+  execute(taskId: string, prompt: string, sandbox: 'read_only' | 'workspace_write' | 'danger_full_access' = 'workspace_write') {
+    return this.request<{ task: Task; agent?: unknown }>(`/api/v1/tasks/${taskId}/execute`, {
+      method: 'POST',
+      body: JSON.stringify({ prompt, sandbox }),
+    });
+  }
+
+  riskEvaluate(content: string, actionType = 'message', recipientKind?: string) {
+    return this.request<{ level: string; action: string; rule_ids: string[]; reasons: string[] }>(
+      '/api/v1/risk/evaluate',
+      {
+        method: 'POST',
+        body: JSON.stringify({ content, action_type: actionType, recipient_kind: recipientKind ?? null }),
+      },
+    );
+  }
+
+  eventsUrl(): string {
+    const url = new URL(joinUrl(this.baseUrl, '/api/v1/events'));
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('token', this.token);
+    return url.toString();
+  }
+}
+
+export function stateToFilter(state: TaskState): string {
+  return state;
+}

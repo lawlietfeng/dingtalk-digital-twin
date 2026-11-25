@@ -1,0 +1,28 @@
+[package]
+name = "twin-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+twin-agent = { path = "../twin-agent" }
+twin-core = { path = "../twin-core" }
+twin-dws = { path = "../twin-dws" }
+twin-events = { path = "../twin-events" }
+twin-gateway = { path = "../twin-gateway" }
+twin-memory = { path = "../twin-memory" }
+twin-risk = { path = "../twin-risk" }
+twin-tasks = { path = "../twin-tasks" }
+anyhow.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+tower-http.workspace = true

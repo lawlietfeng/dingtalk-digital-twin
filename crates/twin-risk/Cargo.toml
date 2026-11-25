@@ -1,0 +1,9 @@
+[package]
+name = "twin-risk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+twin-core = { path = "../twin-core" }
+serde.workspace = true

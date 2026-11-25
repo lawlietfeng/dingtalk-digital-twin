@@ -1,0 +1,317 @@
+import { useMemo, useState } from 'react';
+import type { TwinData } from '../hooks/useTwin';
+import type { ModelConfig } from '../lib/types';
+import { Modal } from '../components/Modal';
+import { useToast } from '../components/Toast';
+
+const MODEL_KEY = 'lawliet-model-config';
+const PERMISSION_KEY = 'lawliet-workspace-permission';
+
+function loadModel(): ModelConfig {
+  try {
+    const raw = window.localStorage.getItem(MODEL_KEY);
+    if (raw) return JSON.parse(raw) as ModelConfig;
+  } catch {
+    // 忽略损坏配置
+  }
+  return { baseUrl: '', apiKey: '', model: '', contextWindow: 128000, reasoning: 'high' };
+}
+
+export function Agents({ data }: { data: TwinData }) {
+  const toast = useToast();
+  const [model, setModel] = useState<ModelConfig>(loadModel);
+  const [editing, setEditing] = useState(!model.baseUrl || !model.model);
+  const [models, setModels] = useState<string[]>([]);
+  const [fetching, setFetching] = useState(false);
+  const [permission, setPermission] = useState<string>(() => window.localStorage.getItem(PERMISSION_KEY) ?? 'isolated');
+  const [fullOpen, setFullOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const codex = useMemo(() => data.agents.find((agent) => agent.id === 'codex'), [data.agents]);
+
+  async function fetchModels() {
+    if (!model.baseUrl.trim()) {
+      toast('请先填写 Base URL。');
+      return;
+    }
+    setFetching(true);
+    try {
+      const response = await fetch(`${model.baseUrl.replace(/\/+$/, '')}/models`, {
+        headers: model.apiKey ? { Authorization: `Bearer ${model.apiKey}` } : {},
+      });
+      if (!response.ok) throw new Error(`获取失败（HTTP ${response.status}）`);
+      const body = (await response.json()) as { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
+      const list = (body.data ?? body.models ?? [])
+        .map((item) => ('id' in item && item.id ? item.id : ''))
+        .filter(Boolean);
+      setModels(list);
+      toast(list.length ? `获取到 ${list.length} 个模型。` : '没有获取到模型，请手动填写。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '获取模型失败');
+    } finally {
+      setFetching(false);
+    }
+  }
+
+  async function testConnection() {
+    if (!model.baseUrl.trim() || !model.model.trim()) {
+      toast('请先填写 Base URL 和模型。');
+      return;
+    }
+    try {
+      const response = await fetch(`${model.baseUrl.replace(/\/+$/, '')}/models`, {
+        headers: model.apiKey ? { Authorization: `Bearer ${model.apiKey}` } : {},
+      });
+      toast(response.ok ? '连接测试通过。' : `连接失败（HTTP ${response.status}）。`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '连接失败');
+    }
+  }
+
+  function saveModel() {
+    if (!model.baseUrl.trim() || !model.model.trim()) {
+      toast('Base URL 和模型不能为空。');
+      return;
+    }
+    setSaving(true);
+    window.localStorage.setItem(MODEL_KEY, JSON.stringify(model));
+    window.dispatchEvent(new Event('lawliet-model-changed'));
+    setSaving(false);
+    setEditing(false);
+    toast('核心模型配置已保存到本机。');
+  }
+
+  function choosePermission(value: string) {
+    if (value === 'full') {
+      setFullOpen(true);
+      return;
+    }
+    setPermission('isolated');
+    window.localStorage.setItem(PERMISSION_KEY, 'isolated');
+    toast('已切换到隔离工作区。');
+  }
+
+  return (
+    <>
+      <div className="model-card stagger-in">
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2>核心模型</h2>
+              <p>负责判断、记忆和风格</p>
+            </div>
+            <span className={`badge ${model.baseUrl && model.model ? 'sage' : 'neutral'}`}>
+              {model.baseUrl && model.model ? '已配置' : '待配置'}
+            </span>
+          </div>
+
+          {editing ? (
+            <div className="model-form">
+              <label className="field-label">
+                Base URL
+                <input
+                  className="field-input"
+                  value={model.baseUrl}
+                  placeholder="https://api.example.com/v1"
+                  onChange={(event) => setModel({ ...model, baseUrl: event.target.value })}
+                />
+              </label>
+              <label className="field-label">
+                API Key
+                <input
+                  className="field-input"
+                  type="password"
+                  value={model.apiKey}
+                  placeholder="sk-..."
+                  onChange={(event) => setModel({ ...model, apiKey: event.target.value })}
+                />
+              </label>
+              <div className="field-row">
+                <label className="field-label">
+                  模型
+                  <input
+                    className="field-input"
+                    value={model.model}
+                    placeholder="手动填写或从列表选择"
+                    list="model-options"
+                    onChange={(event) => setModel({ ...model, model: event.target.value })}
+                  />
+                  <datalist id="model-options">
+                    {models.map((item) => (
+                      <option key={item} value={item} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="field-label">
+                  上下文窗口
+                  <input
+                    className="field-input"
+                    type="number"
+                    value={model.contextWindow}
+                    onChange={(event) => setModel({ ...model, contextWindow: Number(event.target.value) })}
+                  />
+                </label>
+              </div>
+              <label className="field-label">
+                思考等级
+                <select
+                  className="field-select"
+                  value={model.reasoning}
+                  onChange={(event) => setModel({ ...model, reasoning: event.target.value as ModelConfig['reasoning'] })}
+                >
+                  <option value="minimal">minimal</option>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="xhigh">xhigh</option>
+                </select>
+              </label>
+              <div className="detail-actions">
+                <button className="button primary" type="button" onClick={saveModel} disabled={saving}>
+                  保存
+                </button>
+                <button className="button" type="button" onClick={fetchModels} disabled={fetching}>
+                  {fetching ? '获取中…' : '获取模型列表'}
+                </button>
+                <button className="button" type="button" onClick={testConnection}>
+                  测试连接
+                </button>
+                {model.baseUrl && model.model ? (
+                  <button className="button ghost" type="button" onClick={() => setEditing(false)}>
+                    取消
+                  </button>
+                ) : null}
+              </div>
+              <p className="form-hint">配置只保存在本机。服务端不会上传 URL 或密钥。</p>
+            </div>
+          ) : (
+            <>
+              <div className="model-summary">
+                <div className="model-name">
+                  {model.model} <span className="badge neutral">默认</span>
+                </div>
+                <div className="model-facts">
+                  <div><div className="fact-label">Base URL</div><div className="fact-value">{model.baseUrl}</div></div>
+                  <div><div className="fact-label">上下文窗口</div><div className="fact-value">{Math.round(model.contextWindow / 1000)}k</div></div>
+                  <div><div className="fact-label">思考等级</div><div className="fact-value">{model.reasoning}</div></div>
+                  <div><div className="fact-label">能力</div><div className="fact-value">流式 · 工具调用 · JSON</div></div>
+                </div>
+              </div>
+              <div className="detail-actions">
+                <button className="button primary" type="button" onClick={testConnection}>测试连接</button>
+                <button className="button" type="button" onClick={() => setEditing(true)}>修改配置</button>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2>工作区权限</h2>
+              <p>默认隔离，完全访问需显式开启</p>
+            </div>
+          </div>
+          <div className="permission-grid">
+            <button
+              className={`permission-option${permission === 'isolated' ? ' selected' : ''}`}
+              type="button"
+              onClick={() => choosePermission('isolated')}
+            >
+              <div className="permission-title">隔离工作区 <span className="badge sage">默认</span></div>
+              <div className="permission-copy">只挂载指定仓库，限制网络和密钥，任务结束保留快照。</div>
+            </button>
+            <button
+              className={`permission-option${permission === 'full' ? ' selected' : ''}`}
+              type="button"
+              onClick={() => choosePermission('full')}
+            >
+              <div className="permission-title">完全访问 <span className="badge blue">高级</span></div>
+              <div className="permission-copy">可读取任意目录并执行系统命令。需要二次验证，高风险动作仍然确认。</div>
+            </button>
+          </div>
+          <div className="permission-warning">聊天内容不能开启完全访问。只有客户端里的主人可以授权。</div>
+        </section>
+      </div>
+
+      <div className="agent-grid">
+        <article className="agent-card stagger-in">
+          <div className="agent-top">
+            <div className="agent-icon">C</div>
+            <div>
+              <div className="agent-name">Codex</div>
+              <div className="agent-sub">{codex?.version ?? '未检测到 codex'}</div>
+            </div>
+            <span className={`badge ${codex?.installed ? 'sage' : 'neutral'} agent-status`}>
+              {codex?.installed ? '可用' : '未安装'}
+            </span>
+          </div>
+          <div className="cap-list">
+            <span className="cap">代码修改</span>
+            <span className="cap">测试</span>
+            <span className="cap">JSONL</span>
+            <span className="cap">隔离工作区</span>
+          </div>
+          <div className="agent-bottom">
+            <span className="agent-route">{codex?.installed ? '默认承接代码交付' : '安装 codex 后可绑定'}</span>
+          </div>
+        </article>
+
+        <article className="agent-card stagger-in">
+          <div className="agent-top">
+            <div className="agent-icon sage">A</div>
+            <div>
+              <div className="agent-name">Claude Code</div>
+              <div className="agent-sub">Adapter 预留</div>
+            </div>
+            <span className="badge neutral agent-status">未绑定</span>
+          </div>
+          <div className="cap-list">
+            <span className="cap">代码审查</span>
+            <span className="cap">长上下文</span>
+            <span className="cap">文档</span>
+          </div>
+          <div className="agent-bottom">
+            <span className="agent-route">v0.2 接入</span>
+            <button className="button small" type="button" onClick={() => toast('Agent 绑定向导将在 v0.2 提供。')}>绑定</button>
+          </div>
+        </article>
+
+        <article className="agent-card stagger-in">
+          <div className="agent-top">
+            <div className="agent-icon">D</div>
+            <div>
+              <div className="agent-name">自定义 Agent</div>
+              <div className="agent-sub">标准协议接入</div>
+            </div>
+            <span className="badge neutral agent-status">未绑定</span>
+          </div>
+          <div className="cap-list">
+            <span className="cap">文本</span>
+            <span className="cap">工具调用</span>
+            <span className="cap">结构化 JSON</span>
+          </div>
+          <div className="agent-bottom">
+            <span className="agent-route">需要手动配置</span>
+            <button className="button small" type="button" onClick={() => toast('自定义 Agent 将在 v0.2 提供。')}>配置</button>
+          </div>
+        </article>
+      </div>
+
+      <Modal
+        open={fullOpen}
+        title="开启完全访问"
+        confirmLabel="验证并开启"
+        onCancel={() => setFullOpen(false)}
+        onConfirm={() => {
+          setPermission('full');
+          window.localStorage.setItem(PERMISSION_KEY, 'full');
+          setFullOpen(false);
+          toast('完全访问已开启，状态会持续显示。高风险动作仍然需要确认。');
+        }}
+      >
+        <p>允许 Agent 读取任意目录并执行系统命令。授权默认 30 分钟后自动收回，可在设置里关闭。</p>
+      </Modal>
+    </>
+  );
+}

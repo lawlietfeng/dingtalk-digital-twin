@@ -1,0 +1,1051 @@
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State, WebSocketUpgrade},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::get,
+};
+use chrono::{DateTime, Utc};
+use clap::Parser;
+use serde::Serialize;
+use serde_json::json;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use twin_agent::{CodexAdapter, CodexRunRequest, SandboxMode};
+use twin_core::{DeliverableType, RiskLevel, Task, TaskState};
+use twin_dws::DwsClient;
+use twin_events::{EventBus, EventEnvelope};
+use twin_gateway::{DingTalkGateway, SendMessageRequest};
+use twin_memory::{GrafeoMemoryStore, MemoryStore};
+use twin_risk::{RiskEngine, RiskRequest};
+use twin_tasks::{InMemoryTaskStore, ProposalDraft, TaskStore, TaskStoreError};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "twin-service",
+    version,
+    about = "DingTalk Digital Twin local service"
+)]
+struct Args {
+    #[arg(long, env = "TWIN_BIND", default_value = "127.0.0.1:38080")]
+    bind: SocketAddr,
+    #[arg(long, env = "TWIN_INSTALL_TOKEN", default_value = "dev-token")]
+    token: String,
+    #[arg(long, env = "DWS_BIN", default_value = "dws.exe")]
+    dws_bin: String,
+    #[arg(long, env = "TWIN_WORKSPACE_ROOT", default_value = "work/workspaces")]
+    workspace_root: PathBuf,
+    #[arg(long, default_value_t = false)]
+    listen_im: bool,
+    #[arg(long, default_value_t = false)]
+    auto_propose_messages: bool,
+}
+
+#[derive(Clone)]
+struct AppState {
+    token: String,
+    started_at: DateTime<Utc>,
+    memory: Arc<GrafeoMemoryStore>,
+    tasks: Arc<InMemoryTaskStore>,
+    risk: Arc<RiskEngine>,
+    workspace_root: PathBuf,
+    events: EventBus,
+    dws: DwsClient,
+    gateway: DingTalkGateway,
+    codex: CodexAdapter,
+}
+
+#[derive(Debug, Serialize)]
+struct ApiResponse<T: Serialize> {
+    ok: bool,
+    data: T,
+    request_id: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ErrorBody {
+    code: String,
+    message: String,
+    retryable: bool,
+    details: serde_json::Value,
+}
+
+#[derive(Debug, Serialize)]
+struct ErrorResponse {
+    ok: bool,
+    error: ErrorBody,
+    request_id: String,
+}
+
+struct ApiError {
+    status: StatusCode,
+    body: Box<ErrorResponse>,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, code: &str, message: impl Into<String>, retryable: bool) -> Self {
+        Self {
+            status,
+            body: Box::new(ErrorResponse {
+                ok: false,
+                error: ErrorBody {
+                    code: code.to_string(),
+                    message: message.into(),
+                    retryable,
+                    details: json!({}),
+                },
+                request_id: request_id(),
+            }),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> axum::response::Response {
+        (self.status, Json(*self.body)).into_response()
+    }
+}
+
+type ApiResult<T> = Result<Json<ApiResponse<T>>, ApiError>;
+
+fn request_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn authorized(headers: &HeaderMap, expected: &str) -> bool {
+    let Some(value) = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(token) = value.strip_prefix("Bearer ") else {
+        return false;
+    };
+    constant_time_eq(token.as_bytes(), expected.as_bytes())
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct CreateTaskRequest {
+    title: String,
+    objective: String,
+    requester_id: Option<String>,
+    owner_id: Option<String>,
+    deliverable_type: Option<DeliverableType>,
+    risk_level: Option<RiskLevel>,
+    metadata: Option<serde_json::Value>,
+}
+
+fn task_error(error: TaskStoreError) -> ApiError {
+    match error {
+        TaskStoreError::NotFound(message) => {
+            ApiError::new(StatusCode::NOT_FOUND, "TASK_NOT_FOUND", message, false)
+        }
+        TaskStoreError::Transition(message) => {
+            ApiError::new(StatusCode::CONFLICT, "TASK_STATE_INVALID", message, false)
+        }
+        TaskStoreError::LockPoisoned => ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "task store lock poisoned",
+            false,
+        ),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct EventQuery {
+    token: Option<String>,
+}
+
+async fn ws_events(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+    Query(query): Query<EventQuery>,
+) -> axum::response::Response {
+    if query.token.as_deref() != Some(state.token.as_str()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    ws.on_upgrade(move |socket| handle_socket(socket, state.events.subscribe()))
+}
+
+async fn handle_socket(
+    mut socket: axum::extract::ws::WebSocket,
+    mut receiver: tokio::sync::broadcast::Receiver<EventEnvelope>,
+) {
+    let ready = EventEnvelope {
+        event_type: "service.ready".to_string(),
+        event_id: uuid::Uuid::new_v4().to_string(),
+        occurred_at: Utc::now(),
+        data: json!({ "service": "twin-service" }),
+    };
+    if let Ok(text) = serde_json::to_string(&ready)
+        && socket
+            .send(axum::extract::ws::Message::Text(text.into()))
+            .await
+            .is_err()
+    {
+        return;
+    }
+    loop {
+        tokio::select! {
+            event = receiver.recv() => {
+                let event = match event {
+                    Ok(event) => event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
+                let Ok(text) = serde_json::to_string(&event) else { continue };
+                if socket.send(axum::extract::ws::Message::Text(text.into())).await.is_err() {
+                    break;
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(axum::extract::ws::Message::Close(_))) | None => break,
+                    Some(Ok(axum::extract::ws::Message::Ping(payload))) => {
+                        if socket.send(axum::extract::ws::Message::Pong(payload)).await.is_err() { break; }
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ExecuteTaskRequest {
+    prompt: Option<String>,
+    sandbox: Option<SandboxMode>,
+}
+
+async fn health() -> impl IntoResponse {
+    Json(json!({
+        "ok": true,
+        "data": { "status": "ok" },
+        "requestId": request_id()
+    }))
+}
+
+async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let counts = state.memory.counts().map_err(|error| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            error.to_string(),
+        )
+    })?;
+    let dws_status = state.dws.auth_status().await;
+    let (dws_authenticated, dws_message) = match dws_status {
+        Ok(value) => (
+            value
+                .get("authenticated")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            value
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+        ),
+        Err(error) => (false, error.to_string()),
+    };
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({
+            "service": "running",
+            "mode": "developer_preview",
+            "startedAt": state.started_at,
+            "memory": { "backend": "grafeo", "nodes": counts.0, "edges": counts.1 },
+            "dws": { "authenticated": dws_authenticated, "message": dws_message },
+        }),
+        request_id: request_id(),
+    }))
+}
+
+async fn agents(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let codex = state.codex.clone();
+    let info = tokio::task::spawn_blocking(move || codex.detect())
+        .await
+        .map_err(|error| {
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                error.to_string(),
+            )
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "agents": [info] }),
+        request_id: request_id(),
+    }))
+}
+
+async fn dws_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let version = state.dws.version().await.map_err(|error| {
+        error_response(
+            StatusCode::BAD_GATEWAY,
+            "DWS_UNAVAILABLE",
+            error.to_string(),
+        )
+    })?;
+    let auth = state.dws.auth_status().await.map_err(|error| {
+        error_response(
+            StatusCode::BAD_GATEWAY,
+            "DWS_UNAVAILABLE",
+            error.to_string(),
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "version": version, "auth": auth }),
+        request_id: request_id(),
+    }))
+}
+
+async fn memory_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let counts = state.memory.counts().map_err(|error| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            error.to_string(),
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "nodes": counts.0, "edges": counts.1 }),
+        request_id: request_id(),
+    }))
+}
+
+fn error_response(status: StatusCode, code: &str, message: String) -> ApiError {
+    ApiError::new(status, code, message, false)
+}
+
+async fn run_event_listener(
+    state: AppState,
+    auto_propose_messages: bool,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut child = match tokio::process::Command::new(state.dws.binary())
+        .args(["event", "+listen-im", "--kind", "all-direct", "-f", "json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = state
+                .events
+                .publish("dws.listener.failed", json!({ "error": error.to_string() }));
+            return;
+        }
+    };
+
+    let subscribe_id = std::sync::Arc::new(tokio::sync::Mutex::new(None::<String>));
+    let stderr_task = if let Some(stderr) = child.stderr.take() {
+        let subscribe_id = subscribe_id.clone();
+        Some(tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(raw) = line.split("subscribe_id=").nth(1)
+                    && let Some(id) = raw.split_whitespace().next()
+                {
+                    *subscribe_id.lock().await = Some(id.to_string());
+                }
+            }
+        }))
+    } else {
+        None
+    };
+
+    let Some(stdout) = child.stdout.take() else {
+        return;
+    };
+    let mut lines = BufReader::new(stdout).lines();
+    loop {
+        tokio::select! {
+            line = lines.next_line() => {
+                match line {
+                    Ok(Some(line)) => {
+                        let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+                        let _ = state.events.publish("dws.message.received", event.clone());
+                        if !auto_propose_messages { continue; }
+                        let sender = event.get("sender").and_then(|value| value.as_str()).unwrap_or("未知联系人");
+                        let content = event.get("content").and_then(|value| value.as_str()).unwrap_or("");
+                        let requester = event.get("sender_open_dingtalk_id").and_then(|value| value.as_str()).unwrap_or("unknown");
+                        let conversation_id = event.get("conversation_id").and_then(|value| value.as_str()).unwrap_or("");
+                        let message_id = event.get("message_id").and_then(|value| value.as_str()).unwrap_or("");
+                        let create_time = event.get("create_time").and_then(|value| value.as_str()).unwrap_or("");
+                        let risk = state.risk.evaluate(&RiskRequest {
+                            content: content.to_string(),
+                            action_type: "message_reply".to_string(),
+                            recipient_kind: Some("direct".to_string()),
+                        });
+                        let draft = ProposalDraft::new(
+                            format!("处理来自 {sender} 的消息"),
+                            content.to_string(),
+                            DeliverableType::MessageDraft,
+                            risk.level.clone(),
+                            requester.to_string(),
+                            "owner".to_string(),
+                        ).with_metadata(json!({
+                            "source": "dingtalk",
+                            "sender": sender,
+                            "sender_open_dingtalk_id": requester,
+                            "conversation_id": conversation_id,
+                            "message_id": message_id,
+                            "create_time": create_time,
+                            "risk": risk
+                        }));
+                        if let Ok(task) = state.tasks.create_proposal(draft) {
+                            let _ = state.events.publish("task.proposal.created", serde_json::to_value(task).unwrap_or_default());
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(_) => break,
+                }
+            }
+            changed = shutdown.changed() => {
+                if changed.is_ok() && *shutdown.borrow() { break; }
+            }
+        }
+    }
+
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    if let Some(id) = subscribe_id.lock().await.clone() {
+        let _ = state.dws.stop_event(&id).await;
+    }
+    if let Some(task) = stderr_task {
+        task.abort();
+    }
+}
+
+async fn send_dingtalk_message(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<SendMessageRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    match state.gateway.send_message(request).await {
+        Ok(result) => {
+            let _ = state.events.publish(
+                "message.sent",
+                serde_json::to_value(&result).unwrap_or_default(),
+            );
+            Ok(Json(ApiResponse {
+                ok: true,
+                data: serde_json::to_value(result).unwrap_or_default(),
+                request_id: request_id(),
+            }))
+        }
+        Err(error) => Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "DINGTALK_GATEWAY_ERROR",
+            error.to_string(),
+            false,
+        )),
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ReplyTaskRequest {
+    content: String,
+    idempotency_key: Option<String>,
+}
+
+async fn evaluate_risk(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<RiskRequest>,
+) -> ApiResult<twin_risk::RiskDecision> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let decision = state.risk.evaluate(&request);
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: decision,
+        request_id: request_id(),
+    }))
+}
+
+async fn list_tasks(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Vec<Task>> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let tasks = state.tasks.list().map_err(task_error)?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: tasks,
+        request_id: request_id(),
+    }))
+}
+
+async fn create_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<CreateTaskRequest>,
+) -> ApiResult<Task> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let draft = ProposalDraft::new(
+        request.title,
+        request.objective,
+        request
+            .deliverable_type
+            .unwrap_or(DeliverableType::MessageDraft),
+        request.risk_level.unwrap_or(RiskLevel::L1),
+        request
+            .requester_id
+            .unwrap_or_else(|| "colleague".to_string()),
+        request.owner_id.unwrap_or_else(|| "owner".to_string()),
+    )
+    .with_metadata(request.metadata.unwrap_or_else(|| json!({})));
+    let task = state.tasks.create_proposal(draft).map_err(task_error)?;
+    let _ = state.events.publish(
+        "task.proposal.created",
+        serde_json::to_value(&task).unwrap_or_default(),
+    );
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: task,
+        request_id: request_id(),
+    }))
+}
+
+async fn reply_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    Json(request): Json<ReplyTaskRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let task = state.tasks.get(&task_id).map_err(task_error)?;
+    let target = task
+        .metadata
+        .get("sender_open_dingtalk_id")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let conversation_id = task
+        .metadata
+        .get("conversation_id")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let message_id = task
+        .metadata
+        .get("message_id")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if target.is_empty() || conversation_id.is_empty() || message_id.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "TASK_CONTEXT_MISSING",
+            "task does not contain DingTalk reply context",
+            false,
+        ));
+    }
+    state
+        .gateway
+        .mark_read(conversation_id, message_id)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "MARK_READ_FAILED",
+                error.to_string(),
+                false,
+            )
+        })?;
+    let running = state
+        .tasks
+        .transition(&task_id, TaskState::Running)
+        .map_err(task_error)?;
+    let _ = state.events.publish(
+        "task.state.changed",
+        serde_json::to_value(&running).unwrap_or_default(),
+    );
+    let idempotency_key = request
+        .idempotency_key
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    match state
+        .gateway
+        .send_message(SendMessageRequest {
+            target_open_dingtalk_id: target.to_string(),
+            content: request.content,
+            idempotency_key,
+        })
+        .await
+    {
+        Ok(result) => {
+            let task = state
+                .tasks
+                .transition(&task_id, TaskState::AwaitingReview)
+                .map_err(task_error)?;
+            let _ = state.events.publish(
+                "message.sent",
+                serde_json::to_value(&result).unwrap_or_default(),
+            );
+            let _ = state.events.publish(
+                "task.state.changed",
+                serde_json::to_value(&task).unwrap_or_default(),
+            );
+            Ok(Json(ApiResponse {
+                ok: true,
+                data: json!({ "outcome": "awaiting_review", "task": task, "message": result }),
+                request_id: request_id(),
+            }))
+        }
+        Err(error) => {
+            let task = state
+                .tasks
+                .transition(&task_id, TaskState::Failed)
+                .map_err(task_error)?;
+            let _ = state.events.publish(
+                "task.agent.failed",
+                json!({ "taskId": task_id, "error": error.to_string() }),
+            );
+            Ok(Json(ApiResponse {
+                ok: true,
+                data: json!({ "outcome": "failed", "task": task, "error": error.to_string() }),
+                request_id: request_id(),
+            }))
+        }
+    }
+}
+
+async fn execute_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+    Json(request): Json<ExecuteTaskRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    state.tasks.get(&task_id).map_err(task_error)?;
+    let sandbox = request.sandbox.unwrap_or(SandboxMode::ReadOnly);
+    if sandbox == SandboxMode::DangerFullAccess {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "FULL_ACCESS_REQUIRED",
+            "full access requires an explicit elevated grant",
+            false,
+        ));
+    }
+    std::fs::create_dir_all(&state.workspace_root).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WORKSPACE_ERROR",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let workspace = state.workspace_root.join(&task_id);
+    std::fs::create_dir_all(&workspace).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WORKSPACE_ERROR",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let running = state
+        .tasks
+        .transition(&task_id, TaskState::Running)
+        .map_err(task_error)?;
+    let _ = state.events.publish(
+        "task.agent.started",
+        json!({ "taskId": task_id, "agent": "codex" }),
+    );
+    let prompt = request.prompt.unwrap_or_else(|| {
+        format!(
+            "执行任务：{}\n目标：{}\n请完成目标，并输出交付摘要。",
+            running.title, running.objective
+        )
+    });
+    let result = state
+        .codex
+        .run(CodexRunRequest {
+            workspace,
+            prompt,
+            sandbox,
+            model: None,
+            output_schema: None,
+            output_last_message: None,
+            ephemeral: true,
+        })
+        .await;
+    match result {
+        Ok(result) if result.exit_code == 0 => {
+            let task = state
+                .tasks
+                .transition(&task_id, TaskState::AwaitingReview)
+                .map_err(task_error)?;
+            let _ = state.events.publish(
+                "task.agent.completed",
+                json!({ "taskId": task_id, "agent": "codex", "exitCode": 0 }),
+            );
+            Ok(Json(ApiResponse {
+                ok: true,
+                data: json!({ "outcome": "awaiting_review", "task": task, "agent": result }),
+                request_id: request_id(),
+            }))
+        }
+        Ok(result) => {
+            let task = state
+                .tasks
+                .transition(&task_id, TaskState::Failed)
+                .map_err(task_error)?;
+            let _ = state.events.publish(
+                "task.agent.failed",
+                json!({ "taskId": task_id, "agent": "codex", "exitCode": result.exit_code }),
+            );
+            Ok(Json(ApiResponse {
+                ok: true,
+                data: json!({ "outcome": "failed", "task": task, "agent": result }),
+                request_id: request_id(),
+            }))
+        }
+        Err(error) => {
+            let task = state
+                .tasks
+                .transition(&task_id, TaskState::Failed)
+                .map_err(task_error)?;
+            let _ = state.events.publish(
+                "task.agent.failed",
+                json!({ "taskId": task_id, "agent": "codex", "error": error.to_string() }),
+            );
+            Ok(Json(ApiResponse {
+                ok: true,
+                data: json!({ "outcome": "failed", "task": task, "error": error.to_string() }),
+                request_id: request_id(),
+            }))
+        }
+    }
+}
+
+async fn get_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let task = state.tasks.get(&task_id).map_err(task_error)?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: task,
+        request_id: request_id(),
+    }))
+}
+
+async fn transition_task(
+    state: AppState,
+    headers: HeaderMap,
+    task_id: String,
+    next: TaskState,
+) -> ApiResult<Task> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let task = state.tasks.transition(&task_id, next).map_err(task_error)?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: task,
+        request_id: request_id(),
+    }))
+}
+
+async fn approve_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    transition_task(state, headers, task_id, TaskState::Queued).await
+}
+
+async fn start_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    transition_task(state, headers, task_id, TaskState::Running).await
+}
+
+async fn submit_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    transition_task(state, headers, task_id, TaskState::AwaitingReview).await
+}
+
+async fn verify_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    transition_task(state, headers, task_id, TaskState::Completed).await
+}
+
+async fn reject_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    transition_task(state, headers, task_id, TaskState::Canceled).await
+}
+
+async fn cancel_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    transition_task(state, headers, task_id, TaskState::Canceled).await
+}
+
+fn cors_layer() -> CorsLayer {
+    let origins = [
+        "http://localhost:5173".parse().expect("valid origin"),
+        "http://127.0.0.1:5173".parse().expect("valid origin"),
+        "tauri://localhost".parse().expect("valid origin"),
+        "http://tauri.localhost".parse().expect("valid origin"),
+        "https://tauri.localhost".parse().expect("valid origin"),
+    ];
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([
+            axum::http::Method::GET,
+            axum::http::Method::POST,
+            axum::http::Method::PUT,
+            axum::http::Method::DELETE,
+            axum::http::Method::OPTIONS,
+        ])
+        .allow_headers([
+            axum::http::header::AUTHORIZATION,
+            axum::http::header::CONTENT_TYPE,
+        ])
+}
+
+fn app(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/api/v1/status", get(status))
+        .route("/api/v1/agents", get(agents))
+        .route("/api/v1/dws/status", get(dws_status))
+        .route("/api/v1/memory/stats", get(memory_stats))
+        .route("/api/v1/events", get(ws_events))
+        .route(
+            "/api/v1/tools/dingtalk/message-send",
+            axum::routing::post(send_dingtalk_message),
+        )
+        .route("/api/v1/risk/evaluate", axum::routing::post(evaluate_risk))
+        .route("/api/v1/tasks", get(list_tasks).post(create_task))
+        .route("/api/v1/tasks/{task_id}", get(get_task))
+        .route(
+            "/api/v1/tasks/{task_id}/execute",
+            axum::routing::post(execute_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/reply",
+            axum::routing::post(reply_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/approve",
+            axum::routing::post(approve_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/start",
+            axum::routing::post(start_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/submit",
+            axum::routing::post(submit_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/verify",
+            axum::routing::post(verify_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/reject",
+            axum::routing::post(reject_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/cancel",
+            axum::routing::post(cancel_task),
+        )
+        .layer(cors_layer())
+        .with_state(state)
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "twin_service=info".into()),
+        )
+        .init();
+
+    let args = Args::parse();
+    let dws = DwsClient::new(args.dws_bin);
+    let gateway = DingTalkGateway::new(dws.clone());
+    let state = AppState {
+        token: args.token.clone(),
+        started_at: Utc::now(),
+        memory: Arc::new(GrafeoMemoryStore::default()),
+        tasks: Arc::new(InMemoryTaskStore::default()),
+        risk: Arc::new(RiskEngine::new()),
+        workspace_root: args.workspace_root,
+        events: EventBus::default(),
+        dws,
+        gateway,
+        codex: CodexAdapter,
+    };
+    let listener = tokio::net::TcpListener::bind(args.bind).await?;
+    tracing::info!(bind = %args.bind, "twin-service started");
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let event_task = if args.listen_im {
+        Some(tokio::spawn(run_event_listener(
+            state.clone(),
+            args.auto_propose_messages,
+            shutdown_rx,
+        )))
+    } else {
+        None
+    };
+    axum::serve(listener, app(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+            tracing::info!("shutdown requested");
+        })
+        .await?;
+    let _ = shutdown_tx.send(true);
+    if let Some(task) = event_task {
+        let _ = task.await;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constant_time_compare_works() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+    }
+
+    #[test]
+    fn authorization_header_is_parsed() {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer dev-token".parse().unwrap());
+        assert!(authorized(&headers, "dev-token"));
+        assert!(!authorized(&headers, "other"));
+    }
+}

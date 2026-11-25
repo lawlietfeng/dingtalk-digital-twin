@@ -71,6 +71,24 @@ impl DwsClient {
             .map_err(|error| DwsError::InvalidJson(format!("{error}: {stdout}")))
     }
 
+    /// 列出当前用户加入的会话（群聊 + 单聊），自动读取全部页。
+    pub async fn list_conversations(&self) -> Result<Value, DwsError> {
+        self.run_json(&[
+            "chat",
+            "+chat-list",
+            "--types",
+            "group,p2p",
+            "--page-size",
+            "100",
+            "--page-all",
+            "--page-limit",
+            "20",
+            "--yes",
+            "-f",
+            "json",
+        ])
+        .await
+    }
     pub async fn send_message(
         &self,
         target_open_dingtalk_id: &str,

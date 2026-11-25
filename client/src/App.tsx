@@ -190,7 +190,7 @@ function Root() {
         {page === 'tasks' && api ? (
           <Tasks api={api} tasks={data.tasks} selectedId={selectedTask} onSelect={setSelectedTask} onRefresh={refresh} />
         ) : null}
-        {page === 'memory' ? <Memory data={data} /> : null}
+        {page === 'memory' && api ? <Memory data={data} api={api} onRefresh={refresh} /> : null}
         {page === 'agents' ? <Agents data={data} /> : null}
         {page === 'audit' ? (
           <Audit

@@ -58,6 +58,37 @@ export interface DwsStatus {
   auth: unknown;
 }
 
+export interface MemoryNode {
+  id: string;
+  kind: string;
+  label: string;
+  properties: Record<string, unknown>;
+}
+
+export interface MemoryEdge {
+  id: string;
+  from: string;
+  to: string;
+  relation: string;
+  confidence: number;
+  status: string;
+  sources: string[];
+  properties: Record<string, unknown>;
+}
+
+export interface MemoryGraph {
+  nodes: MemoryNode[];
+  edges: MemoryEdge[];
+  imported_at: string | null;
+}
+
+export interface MemoryImportResult {
+  nodes: number;
+  edges: number;
+  people: number;
+  groups: number;
+  importedAt: string | null;
+}
 export interface MemoryStats {
   nodes: number;
   edges: number;

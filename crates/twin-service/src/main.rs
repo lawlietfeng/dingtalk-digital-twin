@@ -8,7 +8,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use clap::Parser;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -20,7 +20,7 @@ use twin_core::{DeliverableType, RiskLevel, Task, TaskState};
 use twin_dws::DwsClient;
 use twin_events::{EventBus, EventEnvelope};
 use twin_gateway::{DingTalkGateway, SendMessageRequest};
-use twin_memory::{GrafeoMemoryStore, MemoryStore};
+use twin_memory::{Edge, EdgeStatus, GrafeoMemoryStore, MemoryStore, Node, NodeKind};
 use twin_risk::{RiskEngine, RiskRequest};
 use twin_tasks::{FileTaskStore, ProposalDraft, TaskStore, TaskStoreError};
 
@@ -52,6 +52,7 @@ struct AppState {
     token: String,
     started_at: DateTime<Utc>,
     memory: Arc<GrafeoMemoryStore>,
+    memory_snapshot: Arc<MemorySnapshotStore>,
     tasks: Arc<FileTaskStore>,
     risk: Arc<RiskEngine>,
     workspace_root: PathBuf,
@@ -112,6 +113,146 @@ impl IntoResponse for ApiError {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+struct MemorySnapshot {
+    nodes: Vec<Node>,
+    edges: Vec<Edge>,
+    imported_at: Option<DateTime<Utc>>,
+}
+
+/// 把导入的记忆快照保存在本地，并在启动时回灌图数据库。
+struct MemorySnapshotStore {
+    path: PathBuf,
+    snapshot: std::sync::RwLock<MemorySnapshot>,
+}
+
+impl MemorySnapshotStore {
+    fn open(path: PathBuf) -> Self {
+        let snapshot = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<MemorySnapshot>(&raw).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            snapshot: std::sync::RwLock::new(snapshot),
+        }
+    }
+
+    fn current(&self) -> MemorySnapshot {
+        self.snapshot
+            .read()
+            .map(|value| value.clone())
+            .unwrap_or_default()
+    }
+
+    fn replace(&self, nodes: Vec<Node>, edges: Vec<Edge>) -> Result<MemorySnapshot, String> {
+        let snapshot = MemorySnapshot {
+            nodes,
+            edges,
+            imported_at: Some(Utc::now()),
+        };
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let payload = serde_json::to_vec_pretty(&snapshot).map_err(|error| error.to_string())?;
+        let tmp = self.path.with_extension("json.tmp");
+        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
+        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        if let Ok(mut guard) = self.snapshot.write() {
+            *guard = snapshot.clone();
+        }
+        Ok(snapshot)
+    }
+}
+
+fn stable_hash(value: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in value.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn text_field(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+}
+
+fn number_field(value: &Value, key: &str) -> Option<i64> {
+    value.get(key).and_then(Value::as_i64)
+}
+
+/// 从 DWS 会话列表构建基础关系图谱：我 -> 单聊联系人 / 群聊。
+fn build_conversation_memory(chats: &[Value]) -> (Vec<Node>, Vec<Edge>) {
+    let mut nodes = vec![Node {
+        id: "person:owner".to_string(),
+        kind: NodeKind::Person,
+        label: "我".to_string(),
+        properties: json!({ "role": "owner" }),
+    }];
+    let mut edges = Vec::new();
+
+    for chat in chats {
+        let Some(conversation_id) = text_field(chat, "openConversationId") else {
+            continue;
+        };
+        let Some(name) = text_field(chat, "name") else {
+            continue;
+        };
+        if name.trim().is_empty() {
+            continue;
+        }
+        let conversation_type =
+            text_field(chat, "conversationType").unwrap_or_else(|| "group".to_string());
+        let direct = conversation_type == "direct";
+        let digest = stable_hash(&conversation_id);
+        let node_id = if direct {
+            format!("person:{digest:016x}")
+        } else {
+            format!("group:{digest:016x}")
+        };
+        let (kind, relation) = if direct {
+            (NodeKind::Person, "direct_message")
+        } else {
+            (NodeKind::Team, "member_of")
+        };
+        nodes.push(Node {
+            id: node_id.clone(),
+            kind,
+            label: name,
+            properties: json!({
+                "conversation_id": conversation_id,
+                "conversation_type": conversation_type,
+                "group_type": text_field(chat, "groupType"),
+                "member_count": number_field(chat, "memberCount"),
+                "unread_point": number_field(chat, "unreadPoint"),
+                "last_message_at": text_field(chat, "lastMsgCreateAt"),
+                "created_at": text_field(chat, "createAt"),
+                "source": "dws.chat-list",
+            }),
+        });
+        let valid_from = text_field(chat, "createAt")
+            .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
+            .map(|value| value.with_timezone(&Utc));
+        edges.push(Edge {
+            id: format!("edge:owner:{digest:016x}"),
+            from: "person:owner".to_string(),
+            to: node_id,
+            relation: relation.to_string(),
+            valid_from,
+            valid_to: None,
+            confidence: 1.0,
+            status: EdgeStatus::Active,
+            sources: vec!["dws.chat-list".to_string()],
+            properties: json!({}),
+        });
+    }
+
+    (nodes, edges)
+}
 type ApiResult<T> = Result<Json<ApiResponse<T>>, ApiError>;
 
 fn request_id() -> String {
@@ -938,6 +1079,121 @@ fn cors_layer() -> CorsLayer {
         ])
 }
 
+async fn memory_graph(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<MemorySnapshot> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: state.memory_snapshot.current(),
+        request_id: request_id(),
+    }))
+}
+
+async fn initialize_memory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let raw = state.dws.list_conversations().await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "DWS_UNAVAILABLE",
+            error.to_string(),
+            true,
+        )
+    })?;
+    let chats = raw
+        .get("chats")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if chats.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "DWS_EMPTY_RESULT",
+            "DWS 没有返回任何会话".to_string(),
+            true,
+        ));
+    }
+    let (nodes, edges) = build_conversation_memory(&chats);
+    for node in &nodes {
+        state.memory.upsert_node(node.clone()).map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "MEMORY_WRITE_FAILED",
+                error.to_string(),
+                false,
+            )
+        })?;
+    }
+    for edge in &edges {
+        state.memory.upsert_edge(edge.clone()).map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "MEMORY_WRITE_FAILED",
+                error.to_string(),
+                false,
+            )
+        })?;
+    }
+    let snapshot = state
+        .memory_snapshot
+        .replace(nodes, edges)
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "MEMORY_SAVE_FAILED",
+                error,
+                false,
+            )
+        })?;
+    let people = snapshot
+        .nodes
+        .iter()
+        .filter(|node| node.kind == NodeKind::Person)
+        .count();
+    let groups = snapshot
+        .nodes
+        .iter()
+        .filter(|node| node.kind == NodeKind::Team)
+        .count();
+    let _ = state.events.publish(
+        "memory.imported",
+        json!({
+            "nodes": snapshot.nodes.len(),
+            "edges": snapshot.edges.len(),
+            "people": people,
+            "groups": groups,
+        }),
+    );
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({
+            "nodes": snapshot.nodes.len(),
+            "edges": snapshot.edges.len(),
+            "people": people,
+            "groups": groups,
+            "importedAt": snapshot.imported_at,
+        }),
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -945,6 +1201,11 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/agents", get(agents))
         .route("/api/v1/dws/status", get(dws_status))
         .route("/api/v1/memory/stats", get(memory_stats))
+        .route("/api/v1/memory/graph", get(memory_graph))
+        .route(
+            "/api/v1/memory/initialize",
+            axum::routing::post(initialize_memory),
+        )
         .route("/api/v1/events", get(ws_events))
         .route(
             "/api/v1/tools/dingtalk/message-send",
@@ -1001,10 +1262,22 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let dws = DwsClient::new(args.dws_bin);
     let gateway = DingTalkGateway::new(dws.clone());
+    let memory = Arc::new(GrafeoMemoryStore::default());
+    let memory_snapshot = Arc::new(MemorySnapshotStore::open(args.data_dir.join("memory.json")));
+    {
+        let loaded = memory_snapshot.current();
+        for node in loaded.nodes {
+            let _ = memory.upsert_node(node);
+        }
+        for edge in loaded.edges {
+            let _ = memory.upsert_edge(edge);
+        }
+    }
     let state = AppState {
         token: args.token.clone(),
         started_at: Utc::now(),
-        memory: Arc::new(GrafeoMemoryStore::default()),
+        memory: memory.clone(),
+        memory_snapshot,
         tasks: Arc::new(
             FileTaskStore::open(args.data_dir.join("tasks.json"))
                 .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,
@@ -1045,6 +1318,32 @@ async fn main() -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn conversation_memory_builds_people_and_groups() {
+        let chats = vec![
+            json!({
+                "openConversationId": "c1",
+                "name": "张三",
+                "conversationType": "direct",
+                "memberCount": 2
+            }),
+            json!({
+                "openConversationId": "g1",
+                "name": "项目群",
+                "conversationType": "group",
+                "memberCount": 8
+            }),
+        ];
+        let (nodes, edges) = build_conversation_memory(&chats);
+        assert_eq!(nodes.len(), 3);
+        assert_eq!(edges.len(), 2);
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node.kind == NodeKind::Person && node.label == "张三")
+        );
+        assert!(edges.iter().any(|edge| edge.relation == "member_of"));
+    }
     #[test]
     fn constant_time_compare_works() {
         assert!(constant_time_eq(b"abc", b"abc"));

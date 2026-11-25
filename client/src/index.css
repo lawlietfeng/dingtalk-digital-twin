@@ -287,3 +287,54 @@
     animation: none;
   }
 }
+/* 记忆实体列表 */
+.avatar-sm.sage {
+  background: rgba(140, 197, 168, 0.22);
+  color: var(--sage-deep);
+}
+
+.memory-entity-list {
+  display: grid;
+  gap: 8px;
+  max-height: 560px;
+  overflow: auto;
+}
+
+.memory-entity {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: var(--surface-soft);
+}
+
+.memory-entity:hover {
+  border-color: rgba(95, 156, 188, 0.16);
+  background: rgba(95, 156, 188, 0.07);
+}
+
+.memory-entity-main {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.memory-entity-name {
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memory-entity-meta {
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

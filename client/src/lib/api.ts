@@ -3,6 +3,8 @@ import type {
   ApiEnvelope,
   ApiErrorEnvelope,
   DwsStatus,
+  MemoryGraph,
+  MemoryImportResult,
   MemoryStats,
   ServiceStatus,
   Task,
@@ -87,6 +89,13 @@ export class TwinApi {
     return this.request<MemoryStats>('/api/v1/memory/stats');
   }
 
+  memoryGraph(): Promise<MemoryGraph> {
+    return this.request<MemoryGraph>('/api/v1/memory/graph');
+  }
+
+  initializeMemory(): Promise<MemoryImportResult> {
+    return this.request<MemoryImportResult>('/api/v1/memory/initialize', { method: 'POST' });
+  }
   tasks(): Promise<Task[]> {
     return this.request<Task[]>('/api/v1/tasks');
   }

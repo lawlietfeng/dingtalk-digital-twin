@@ -114,7 +114,8 @@ fn start_service(data_dir: &Path, token: &str) -> Result<Option<Child>, String> 
         .arg(find_dws_binary())
         .arg("--listen-im")
         .arg("--auto-propose-messages")
-        .stdin(Stdio::null())
+        .arg("--exit-on-stdin-close")
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(windows)]

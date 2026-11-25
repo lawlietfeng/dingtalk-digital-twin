@@ -45,6 +45,9 @@ struct Args {
     listen_im: bool,
     #[arg(long, default_value_t = false)]
     auto_propose_messages: bool,
+    /// 父进程退出导致 stdin 关闭时自动停止，避免遗留孤儿服务。
+    #[arg(long, default_value_t = false)]
+    exit_on_stdin_close: bool,
 }
 
 #[derive(Clone)]
@@ -1292,6 +1295,24 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     tracing::info!(bind = %args.bind, "twin-service started");
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    if args.exit_on_stdin_close {
+        let tx = shutdown_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut stdin = std::io::stdin();
+            let mut buffer = [0u8; 64];
+            loop {
+                match stdin.read(&mut buffer) {
+                    Ok(0) | Err(_) => {
+                        tracing::info!("parent closed stdin, shutting down");
+                        let _ = tx.send(true);
+                        break;
+                    }
+                    Ok(_) => {}
+                }
+            }
+        });
+    }
     let event_task = if args.listen_im {
         Some(tokio::spawn(run_event_listener(
             state.clone(),
@@ -1301,10 +1322,17 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
+    let mut serve_rx = shutdown_tx.subscribe();
     axum::serve(listener, app(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-            tracing::info!("shutdown requested");
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {
+                    tracing::info!("shutdown requested");
+                }
+                _ = async {
+                    let _ = serve_rx.changed().await;
+                } => {}
+            }
         })
         .await?;
     let _ = shutdown_tx.send(true);

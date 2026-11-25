@@ -29,7 +29,7 @@
 
 ## 本地运行
 
-最快方式：双击 scripts\start-preview.cmd。它会检查 DWS 授权、启动本地服务并打开桌面客户端。
+最快方式：双击 `scripts\start-preview.cmd`。它会检查 DWS 授权、启动本地服务并打开桌面客户端。
 
 手动启动时，先确认 DWS 已授权：
 

@@ -72,6 +72,24 @@ impl DwsClient {
             .map_err(|error| DwsError::InvalidJson(format!("{error}: {stdout}")))
     }
 
+    /// 在指定工作目录里执行 DWS 命令（用于相对路径上传等场景）。
+    pub async fn run_json_in_dir(&self, args: &[&str], dir: &Path) -> Result<Value, DwsError> {
+        let output = tokio::process::Command::new(&self.binary)
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .await
+            .map_err(|error| DwsError::StartFailed(error.to_string()))?;
+        if !output.status.success() {
+            return Err(DwsError::CommandFailed {
+                code: output.status.code().unwrap_or(-1),
+                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            });
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        serde_json::from_str(stdout.trim())
+            .map_err(|error| DwsError::InvalidJson(format!("{error}: {stdout}")))
+    }
     /// 下载消息里的图片/文件资源，返回 DWS 的 JSON（含 localPath）。
     pub async fn download_media(
         &self,

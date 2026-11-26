@@ -123,6 +123,26 @@ export class TwinApi {
       { method: 'PUT', body: JSON.stringify(profile) },
     );
   }
+  toolCreateDoc(input: { name: string; content: string; folder?: string }): Promise<unknown> {
+    return this.request<unknown>('/api/v1/tools/doc/create', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  toolUploadDrive(input: { file_path: string; folder?: string }): Promise<unknown> {
+    return this.request<unknown>('/api/v1/tools/drive/upload', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  toolCreateRecord(input: { base_id: string; table_id: string; records: unknown }): Promise<unknown> {
+    return this.request<unknown>('/api/v1/tools/aitable/record', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
   toolDoc(node: string): Promise<unknown> {
     return this.request<unknown>(`/api/v1/tools/doc?node=${encodeURIComponent(node)}`);
   }

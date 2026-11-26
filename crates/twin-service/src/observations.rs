@@ -106,6 +106,23 @@ impl ObservationStore {
         Ok(updated)
     }
 
+    pub fn set_analysis(
+        &self,
+        id: &str,
+        status: &str,
+        reason: &str,
+    ) -> Result<Observation, String> {
+        let mut items = self.items.write().map_err(|error| error.to_string())?;
+        let item = items
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or_else(|| format!("observation not found: {id}"))?;
+        item.status = status.to_string();
+        item.reason = reason.to_string();
+        let updated = item.clone();
+        self.persist(&items)?;
+        Ok(updated)
+    }
     pub fn get(&self, id: &str) -> Option<Observation> {
         self.items
             .read()

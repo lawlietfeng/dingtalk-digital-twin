@@ -1037,3 +1037,11 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+/* 工具写操作 */
+.tool-write {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-faint);
+}

@@ -767,6 +767,63 @@ fn mime_for(file: &str) -> &'static str {
     }
 }
 
+fn spawn_group_triage(state: AppState, observation: Observation, my_name: String) {
+    tokio::spawn(async move {
+        if !state.model.get().is_configured() {
+            return;
+        }
+        let _permit = state.draft_semaphore.acquire().await;
+        let config = state.model.get();
+        let system = "你是群聊分诊器。判断一条群消息是否需要主人本人回复。只输出一行：needs_reply|原因 或 related|原因 或 ignore|原因。needs_reply 表示明确需要本人回应；related 表示相关但不需要回复；ignore 表示无关。";
+        let user = format!(
+            "我是 {my_name}。群：{}。发送人：{}。消息：{}",
+            observation.conversation_name, observation.sender, observation.content
+        );
+        let Ok(answer) = model::complete(&config, system, &user).await else {
+            return;
+        };
+        let label = answer.split('|').next().unwrap_or("").trim().to_lowercase();
+        let reason = answer.split('|').nth(1).unwrap_or("").trim().to_string();
+        let status = if label.contains("needs_reply") {
+            "needs_reply"
+        } else if label.contains("related") {
+            "related"
+        } else {
+            "ignore"
+        };
+        let _ = state
+            .observations
+            .set_analysis(&observation.id, status, &reason);
+        if status == "needs_reply" {
+            let risk = state.risk.evaluate(&RiskRequest {
+                content: observation.content.clone(),
+                action_type: "message_reply".to_string(),
+                recipient_kind: Some("group".to_string()),
+            });
+            let task = propose_or_merge(
+                &state,
+                &IncomingMessage {
+                    sender: &observation.sender,
+                    content: &observation.content,
+                    requester: &observation.sender_open_dingtalk_id,
+                    conversation_id: &observation.conversation_id,
+                    message_id: &observation.message_id,
+                    create_time: &observation.create_time,
+                    conversation_type: "group",
+                    conversation_name: &observation.conversation_name,
+                },
+                &risk,
+            )
+            .await;
+            if let Some(task) = task {
+                let _ = state.events.publish(
+                    "group.message.promoted",
+                    serde_json::to_value(&task).unwrap_or_default(),
+                );
+            }
+        }
+    });
+}
 fn spawn_media_download(
     state: AppState,
     task_id: String,
@@ -1134,8 +1191,11 @@ async fn handle_inbound_event(
     if let Ok(observation) = state.observations.add(observation) {
         let _ = state.events.publish(
             "group.message.observed",
-            serde_json::to_value(observation).unwrap_or_default(),
+            serde_json::to_value(&observation).unwrap_or_default(),
         );
+        if observation.status == "candidate" {
+            spawn_group_triage(state.clone(), observation, my_name.to_string());
+        }
     }
 }
 async fn send_dingtalk_message(
@@ -2756,6 +2816,204 @@ async fn analyze_risk(
         request_id: request_id(),
     }))
 }
+#[derive(Debug, serde::Deserialize)]
+struct CreateDocRequest {
+    name: String,
+    content: String,
+    folder: Option<String>,
+}
+
+async fn tool_create_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<CreateDocRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let mut args = vec![
+        "doc",
+        "create",
+        "--name",
+        request.name.as_str(),
+        "--content",
+        request.content.as_str(),
+        "--yes",
+        "-f",
+        "json",
+    ];
+    if let Some(folder) = request.folder.as_deref() {
+        args.push("--folder");
+        args.push(folder);
+    }
+    let value = state.dws.run_json(&args).await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "DOC_CREATE_FAILED",
+            error.to_string(),
+            true,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct UploadDriveRequest {
+    file_path: String,
+    folder: Option<String>,
+}
+
+async fn tool_upload_drive(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<UploadDriveRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let source = std::path::PathBuf::from(&request.file_path);
+    if !source.is_file() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "FILE_NOT_FOUND",
+            "本地文件不存在",
+            false,
+        ));
+    }
+    let root = std::env::current_dir().map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WORKDIR_UNAVAILABLE",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let outbox = root.join("work").join("outbox");
+    std::fs::create_dir_all(&outbox).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "OUTBOX_UNAVAILABLE",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let file_name = source
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("upload.bin")
+        .to_string();
+    let target = outbox.join(&file_name);
+    std::fs::copy(&source, &target).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "UPLOAD_COPY_FAILED",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let relative = format!("work/outbox/{file_name}");
+    let mut args = vec![
+        "drive",
+        "+upload",
+        "--file",
+        relative.as_str(),
+        "--yes",
+        "-f",
+        "json",
+    ];
+    if let Some(folder) = request.folder.as_deref() {
+        args.push("--folder");
+        args.push(folder);
+    }
+    let value = state
+        .dws
+        .run_json_in_dir(&args, &root)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "DRIVE_UPLOAD_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct CreateRecordRequest {
+    base_id: String,
+    table_id: String,
+    records: Value,
+}
+
+async fn tool_create_record(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<CreateRecordRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let records = serde_json::to_string(&request.records).map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "RECORDS_INVALID",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let args = vec![
+        "aitable",
+        "record",
+        "create",
+        "--base-id",
+        request.base_id.as_str(),
+        "--table-id",
+        request.table_id.as_str(),
+        "--records",
+        records.as_str(),
+        "--yes",
+        "-f",
+        "json",
+    ];
+    let value = state.dws.run_json(&args).await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "RECORD_CREATE_FAILED",
+            error.to_string(),
+            true,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -2793,6 +3051,18 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/tools/doc", get(tool_read_doc))
         .route("/api/v1/tools/drive", get(tool_list_drive))
         .route("/api/v1/tools/aitable/bases", get(tool_list_bases))
+        .route(
+            "/api/v1/tools/doc/create",
+            axum::routing::post(tool_create_doc),
+        )
+        .route(
+            "/api/v1/tools/drive/upload",
+            axum::routing::post(tool_upload_drive),
+        )
+        .route(
+            "/api/v1/tools/aitable/record",
+            axum::routing::post(tool_create_record),
+        )
         .route(
             "/api/v1/maintenance/cleanup-noise",
             axum::routing::post(cleanup_noise),

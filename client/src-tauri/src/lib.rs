@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{Manager, RunEvent};
+use tauri_plugin_notification::NotificationExt;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -127,6 +128,25 @@ fn start_service(data_dir: &Path, token: &str) -> Result<Option<Child>, String> 
 }
 
 #[tauri::command]
+fn set_pending_count(app: tauri::AppHandle, count: usize) {
+    let label = if count > 0 {
+        format!("Lawliet · {count} 条待确认")
+    } else {
+        "Lawliet · 钉钉数字分身".to_string()
+    };
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(label.clone()));
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&label);
+    }
+}
+
+#[tauri::command]
+fn notify_pending(app: tauri::AppHandle, title: String, body: String) {
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+#[tauri::command]
 fn bootstrap(state: tauri::State<'_, ServiceProcess>) -> BootstrapInfo {
     BootstrapInfo {
         base_url: format!("http://{SERVICE_ADDR}"),
@@ -140,7 +160,8 @@ fn bootstrap(state: tauri::State<'_, ServiceProcess>) -> BootstrapInfo {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![bootstrap])
+        .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![bootstrap, set_pending_count, notify_pending])
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -161,6 +182,21 @@ pub fn run() {
                 token,
                 managed,
             });
+            let mut tray_builder = tauri::tray::TrayIconBuilder::with_id("main")
+                .tooltip("Lawliet · 钉钉数字分身");
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(event, tauri::tray::TrayIconEvent::Click { .. })
+                        && let Some(window) = tray.app_handle().get_webview_window("main")
+                    {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                })
+                .build(app)?;
             Ok(())
         })
         .build(tauri::generate_context!())

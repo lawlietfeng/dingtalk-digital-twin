@@ -154,13 +154,16 @@ export class TwinApi {
     return this.request<Task>(`/api/v1/tasks/${taskId}/${action}`, { method: 'POST' });
   }
 
-  reply(taskId: string, content: string): Promise<{ task: Task; message: unknown }> {
-    return this.request<{ task: Task; message: unknown }>(`/api/v1/tasks/${taskId}/reply`, {
+  reply(taskId: string, content: string): Promise<{ task: Task; message: unknown; autoVerified?: boolean }> {
+    return this.request<{ task: Task; message: unknown; autoVerified?: boolean }>(`/api/v1/tasks/${taskId}/reply`, {
       method: 'POST',
       body: JSON.stringify({ content }),
     });
   }
 
+  reopenTask(taskId: string): Promise<Task> {
+    return this.request<Task>(`/api/v1/tasks/${taskId}/reopen`, { method: 'POST' });
+  }
   execute(taskId: string, prompt: string, sandbox: 'read_only' | 'workspace_write' | 'danger_full_access' = 'workspace_write') {
     return this.request<{ task: Task; agent?: unknown }>(`/api/v1/tasks/${taskId}/execute`, {
       method: 'POST',

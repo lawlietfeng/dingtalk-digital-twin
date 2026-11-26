@@ -75,9 +75,25 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   }, [filtered, selectedId, onSelect]);
 
   useEffect(() => {
-    setReplyText('');
+    const draft = selected?.metadata?.draft;
+    setReplyText(typeof draft === 'string' ? draft : '');
+    setDraftMeta(null);
     setExecutePrompt(selected ? `${selected.objective}` : '');
-  }, [selected?.task_id]);
+  }, [selected?.task_id, selected?.metadata?.draft]);
+
+  const draftStatus =
+    selected && typeof selected.metadata?.draft_status === 'string'
+      ? selected.metadata.draft_status
+      : null;
+  const autoDraftMeta =
+    draftStatus === 'ready' && selected
+      ? {
+          model: String(selected.metadata?.draft_model ?? ''),
+          contextMessages: Number(selected.metadata?.draft_context_messages ?? 0),
+          styleSamples: Number(selected.metadata?.draft_style_samples ?? 0),
+        }
+      : null;
+  const shownDraftMeta = draftMeta ?? autoDraftMeta;
 
   async function run(action: 'approve' | 'start' | 'submit' | 'verify' | 'reject' | 'cancel') {
     if (!selected || busy) return;
@@ -115,8 +131,8 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     if (!selected || !replyText.trim() || busy) return;
     setBusy(true);
     try {
-      await api.reply(selected.task_id, replyText.trim());
-      toast('已标记已读、发送并回读，任务进入待验收。');
+      const result = await api.reply(selected.task_id, replyText.trim());
+      toast(result.autoVerified ? '已发送并回读，低风险任务已自动验收。' : '已发送并回读，任务进入待验收。');
       setReplyText('');
       onRefresh();
     } catch (error) {
@@ -189,6 +205,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                     </span>
                   </span>
                   <span className="task-side">
+                    {task.metadata?.draft_status === 'ready' ? <span className="badge sage">草稿</span> : null}
                     <span className={`badge ${badgeClass(task)}`}>{TASK_STATE_LABEL[task.state]}</span>
                     <span className="task-meta">{RISK_LABEL[task.risk_level]}</span>
                   </span>
@@ -249,7 +266,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
               {replyContext(selected) && selected.state !== 'completed' && selected.state !== 'canceled' && selected.state !== 'failed' ? (
                 <div className="detail-block">
                   <h3>代我回复</h3>
-                  <p>发送前会先标记已读；发送后回读状态并进入待验收。对方看到的是你本人。</p>
+                  <p>发送前会先标记已读；低风险任务发送成功后自动验收。对方看到的是你本人。</p>
                   <textarea
                     className="field-area"
                     rows={4}
@@ -257,17 +274,28 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                     placeholder="输入回复内容…"
                     onChange={(event) => setReplyText(event.target.value)}
                   />
-                  {draftMeta ? (
+                  {draftStatus === 'generating' ? (
+                    <div className="draft-meta">
+                      <span className="badge neutral">AI 正在生成草稿…</span>
+                    </div>
+                  ) : null}
+                  {shownDraftMeta ? (
                     <div className="draft-meta">
                       <span className="badge blue">AI 草稿</span>
-                      <span>{draftMeta.model}</span>
-                      <span>{draftMeta.contextMessages} 条上下文</span>
-                      <span>{draftMeta.styleSamples} 条语气样本</span>
+                      <span>{shownDraftMeta.model}</span>
+                      <span>{shownDraftMeta.contextMessages} 条上下文</span>
+                      <span>{shownDraftMeta.styleSamples} 条语气样本</span>
+                    </div>
+                  ) : null}
+                  {draftStatus === 'failed' ? (
+                    <div className="draft-meta">
+                      <span className="badge blue">草稿生成失败</span>
+                      <span>{String(selected.metadata?.draft_error ?? '')}</span>
                     </div>
                   ) : null}
                   <div className="detail-actions">
                     <button className="button" type="button" disabled={drafting} onClick={generateDraft}>
-                      {drafting ? '生成中…' : '生成草稿'}
+                      {drafting ? '生成中…' : shownDraftMeta ? '重新生成' : '生成草稿'}
                     </button>
                     <button className="button primary" type="button" disabled={busy || !replyText.trim()} onClick={sendReply}>
                       发送并回读
@@ -276,6 +304,29 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 </div>
               ) : null}
 
+              {selected.state === 'completed' && selected.metadata?.auto_verified === true ? (
+                <div className="detail-actions">
+                  <button
+                    className="button ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.reopenTask(selected.task_id);
+                        toast('已撤销自动验收，任务回到待验收。');
+                        onRefresh();
+                      } catch (error) {
+                        toast(error instanceof Error ? error.message : '撤销失败');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    撤销验收
+                  </button>
+                </div>
+              ) : null}
               {selected.deliverable_type !== 'message_draft' && selected.state !== 'completed' && selected.state !== 'canceled' ? (
                 <div className="detail-block">
                   <h3>交给 Agent 执行</h3>

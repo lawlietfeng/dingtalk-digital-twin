@@ -50,6 +50,7 @@ function Root() {
   const [resolving, setResolving] = useState(IS_TAURI);
   const [modelReady, setModelReady] = useState(() => Boolean(window.localStorage.getItem('lawliet-model-config')));
   const pageRef = useRef<HTMLDivElement>(null);
+  const lastPending = useRef(0);
 
   const api = useMemo(() => (connection ? new TwinApi(connection.baseUrl, connection.token) : null), [connection]);
   const { data, refresh } = useTwin(api);
@@ -101,6 +102,19 @@ function Root() {
     };
   }, []);
 
+  const pendingCount = data.tasks.filter((task) => task.state === 'awaiting_owner').length;
+
+  useEffect(() => {
+    if (!IS_TAURI) return;
+    void invoke('set_pending_count', { count: pendingCount }).catch(() => {});
+    if (pendingCount > lastPending.current) {
+      void invoke('notify_pending', {
+        title: '有新的待确认消息',
+        body: `${pendingCount} 个任务需要你确认`,
+      }).catch(() => {});
+    }
+    lastPending.current = pendingCount;
+  }, [pendingCount]);
   useEffect(() => {
     const timer = window.setTimeout(() => revealPage(pageRef.current), 40);
     return () => window.clearTimeout(timer);

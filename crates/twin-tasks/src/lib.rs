@@ -61,6 +61,7 @@ pub trait TaskStore: Send + Sync {
     fn get(&self, task_id: &str) -> Result<Task, TaskStoreError>;
     fn list(&self) -> Result<Vec<Task>, TaskStoreError>;
     fn transition(&self, task_id: &str, next: TaskState) -> Result<Task, TaskStoreError>;
+    fn update_metadata(&self, task_id: &str, metadata: Value) -> Result<Task, TaskStoreError>;
 }
 
 #[derive(Default)]
@@ -119,6 +120,19 @@ impl TaskStore for InMemoryTaskStore {
             .ok_or_else(|| TaskStoreError::NotFound(task_id.to_string()))?;
         task.transition(next)
             .map_err(|error| TaskStoreError::Transition(error.to_string()))?;
+        Ok(task.clone())
+    }
+
+    fn update_metadata(&self, task_id: &str, metadata: Value) -> Result<Task, TaskStoreError> {
+        let mut tasks = self
+            .tasks
+            .write()
+            .map_err(|_| TaskStoreError::LockPoisoned)?;
+        let task = tasks
+            .get_mut(task_id)
+            .ok_or_else(|| TaskStoreError::NotFound(task_id.to_string()))?;
+        task.metadata = metadata;
+        task.updated_at = chrono::Utc::now();
         Ok(task.clone())
     }
 }
@@ -238,6 +252,28 @@ impl TaskStore for FileTaskStore {
             .ok_or_else(|| TaskStoreError::NotFound(task_id.to_string()))?;
         task.transition(next.clone())
             .map_err(|error| TaskStoreError::Transition(error.to_string()))?;
+        let updated = task.clone();
+        if let Err(error) = self.persist(&tasks) {
+            tasks.insert(previous.task_id.clone(), previous);
+            return Err(error);
+        }
+        Ok(updated)
+    }
+
+    fn update_metadata(&self, task_id: &str, metadata: Value) -> Result<Task, TaskStoreError> {
+        let mut tasks = self
+            .tasks
+            .write()
+            .map_err(|_| TaskStoreError::LockPoisoned)?;
+        let previous = tasks
+            .get(task_id)
+            .cloned()
+            .ok_or_else(|| TaskStoreError::NotFound(task_id.to_string()))?;
+        let task = tasks
+            .get_mut(task_id)
+            .ok_or_else(|| TaskStoreError::NotFound(task_id.to_string()))?;
+        task.metadata = metadata;
+        task.updated_at = chrono::Utc::now();
         let updated = task.clone();
         if let Err(error) = self.persist(&tasks) {
             tasks.insert(previous.task_id.clone(), previous);

@@ -1,4 +1,5 @@
 mod model;
+mod noise;
 
 use axum::{
     Json, Router,
@@ -61,6 +62,7 @@ struct AppState {
     memory: Arc<GrafeoMemoryStore>,
     memory_snapshot: Arc<MemorySnapshotStore>,
     model: Arc<ModelConfigStore>,
+    draft_semaphore: Arc<tokio::sync::Semaphore>,
     tasks: Arc<FileTaskStore>,
     risk: Arc<RiskEngine>,
     workspace_root: PathBuf,
@@ -555,6 +557,19 @@ async fn run_event_listener(
         }
     };
 
+    let my_name = state
+        .dws
+        .auth_status()
+        .await
+        .ok()
+        .and_then(|value| {
+            value
+                .get("user_name")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .unwrap_or_default();
+
     let subscribe_id = std::sync::Arc::new(tokio::sync::Mutex::new(None::<String>));
     let stderr_task = if let Some(stderr) = child.stderr.take() {
         let subscribe_id = subscribe_id.clone();
@@ -590,12 +605,88 @@ async fn run_event_listener(
                         let conversation_id = event.get("conversation_id").and_then(|value| value.as_str()).unwrap_or("");
                         let message_id = event.get("message_id").and_then(|value| value.as_str()).unwrap_or("");
                         let create_time = event.get("create_time").and_then(|value| value.as_str()).unwrap_or("");
+                        if let Some(reason) = noise::noise_reason(&event, &my_name) {
+                            let _ = state.events.publish(
+                                "dws.message.filtered",
+                                json!({
+                                    "message_id": message_id,
+                                    "sender": sender,
+                                    "reason": reason,
+                                }),
+                            );
+                            continue;
+                        }
                         let risk = state.risk.evaluate(&RiskRequest {
                             content: content.to_string(),
                             action_type: "message_reply".to_string(),
                             recipient_kind: Some("direct".to_string()),
                         });
-                        let draft = ProposalDraft::new(
+                        let existing = state.tasks.list().unwrap_or_default();
+                        let duplicate = existing.iter().any(|task| {
+                            task.metadata.get("message_id").and_then(Value::as_str) == Some(message_id)
+                                || task
+                                    .metadata
+                                    .get("message_ids")
+                                    .and_then(Value::as_array)
+                                    .map(|ids| ids.iter().any(|id| id.as_str() == Some(message_id)))
+                                    .unwrap_or(false)
+                        });
+                        if duplicate {
+                            continue;
+                        }
+                        let open_task = existing
+                            .iter()
+                            .find(|task| {
+                                matches!(
+                                    task.state,
+                                    TaskState::AwaitingOwner | TaskState::Queued | TaskState::Running
+                                ) && task
+                                    .metadata
+                                    .get("conversation_id")
+                                    .and_then(Value::as_str)
+                                    == Some(conversation_id)
+                            })
+                            .cloned();
+
+                        if let Some(task) = open_task {
+                            let mut metadata = task.metadata.clone();
+                            let mut ids = metadata
+                                .get("message_ids")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            ids.push(json!(message_id));
+                            if ids.len() > 20 {
+                                let start = ids.len() - 20;
+                                ids.drain(0..start);
+                            }
+                            let count = metadata
+                                .get("message_count")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(0)
+                                + 1;
+                            metadata["message_ids"] = json!(ids);
+                            metadata["message_id"] = json!(message_id);
+                            metadata["message_count"] = json!(count);
+                            metadata["last_message"] = json!(content);
+                            metadata["last_message_time"] = json!(create_time);
+                            metadata["risk"] = serde_json::to_value(&risk).unwrap_or_default();
+                            metadata["draft_status"] = json!("pending");
+                            if let Value::Object(map) = &mut metadata {
+                                map.remove("draft");
+                                map.remove("draft_error");
+                            }
+                            if let Ok(task) = state.tasks.update_metadata(&task.task_id, metadata) {
+                                let _ = state.events.publish(
+                                    "task.updated",
+                                    serde_json::to_value(&task).unwrap_or_default(),
+                                );
+                                spawn_auto_draft(state.clone(), task.task_id.clone());
+                            }
+                            continue;
+                        }
+
+                        let proposal = ProposalDraft::new(
                             format!("处理来自 {sender} 的消息"),
                             content.to_string(),
                             DeliverableType::MessageDraft,
@@ -608,11 +699,17 @@ async fn run_event_listener(
                             "sender_open_dingtalk_id": requester,
                             "conversation_id": conversation_id,
                             "message_id": message_id,
+                            "message_ids": [message_id],
+                            "message_count": 1,
+                            "last_message": content,
+                            "last_message_time": create_time,
                             "create_time": create_time,
+                            "draft_status": "pending",
                             "risk": risk
                         }));
-                        if let Ok(task) = state.tasks.create_proposal(draft) {
-                            let _ = state.events.publish("task.proposal.created", serde_json::to_value(task).unwrap_or_default());
+                        if let Ok(task) = state.tasks.create_proposal(proposal) {
+                            let _ = state.events.publish("task.proposal.created", serde_json::to_value(&task).unwrap_or_default());
+                            spawn_auto_draft(state.clone(), task.task_id.clone());
                         }
                     }
                     Ok(None) => break,
@@ -847,10 +944,27 @@ async fn reply_task(
         .await
     {
         Ok(result) => {
-            let task = state
+            let auto_verify = matches!(task.risk_level, RiskLevel::L0 | RiskLevel::L1);
+            let mut task = state
                 .tasks
                 .transition(&task_id, TaskState::AwaitingReview)
                 .map_err(task_error)?;
+            if auto_verify {
+                task = state
+                    .tasks
+                    .transition(&task_id, TaskState::Completed)
+                    .map_err(task_error)?;
+                let mut metadata = task.metadata.clone();
+                metadata["auto_verified"] = json!(true);
+                metadata["auto_verified_at"] = json!(Utc::now());
+                if let Ok(updated) = state.tasks.update_metadata(&task_id, metadata) {
+                    task = updated;
+                }
+                let _ = state.events.publish(
+                    "task.auto.verified",
+                    serde_json::to_value(&task).unwrap_or_default(),
+                );
+            }
             let _ = state.events.publish(
                 "message.sent",
                 serde_json::to_value(&result).unwrap_or_default(),
@@ -861,7 +975,12 @@ async fn reply_task(
             );
             Ok(Json(ApiResponse {
                 ok: true,
-                data: json!({ "outcome": "awaiting_review", "task": task, "message": result }),
+                data: json!({
+                    "outcome": if auto_verify { "completed" } else { "awaiting_review" },
+                    "autoVerified": auto_verify,
+                    "task": task,
+                    "message": result
+                }),
                 request_id: request_id(),
             }))
         }
@@ -1082,6 +1201,13 @@ async fn reject_task(
     transition_task(state, headers, task_id, TaskState::Canceled).await
 }
 
+async fn reopen_task(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<Task> {
+    transition_task(state, headers, task_id, TaskState::AwaitingReview).await
+}
 async fn cancel_task(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1416,29 +1542,23 @@ fn build_draft_prompt(
     (system, user, style_samples.len(), target)
 }
 
-async fn draft_reply(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-) -> ApiResult<serde_json::Value> {
-    if !authorized(&headers, &state.token) {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "UNAUTHORIZED",
-            "invalid install token",
-            false,
-        ));
-    }
+struct DraftOutcome {
+    draft: String,
+    model: String,
+    context_messages: usize,
+    style_samples: usize,
+    target: String,
+}
+
+async fn generate_draft_for_task(state: &AppState, task_id: &str) -> Result<DraftOutcome, String> {
     let config = state.model.get();
     if !config.is_configured() {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "MODEL_NOT_CONFIGURED",
-            "请先在 Agent 与权限里配置模型",
-            false,
-        ));
+        return Err("模型未配置".to_string());
     }
-    let task = state.tasks.get(&task_id).map_err(task_error)?;
+    let task = state
+        .tasks
+        .get(task_id)
+        .map_err(|error| error.to_string())?;
     let conversation_id = task
         .metadata
         .get("conversation_id")
@@ -1446,12 +1566,7 @@ async fn draft_reply(
         .unwrap_or("")
         .to_string();
     if conversation_id.is_empty() {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "TASK_CONTEXT_MISSING",
-            "task does not contain a conversation id",
-            false,
-        ));
+        return Err("任务缺少会话上下文".to_string());
     }
     let context_window = config.context_window.max(128_000);
     let history_limit = if context_window >= 1_000_000 {
@@ -1467,14 +1582,7 @@ async fn draft_reply(
         .dws
         .list_messages(&conversation_id, history_limit)
         .await
-        .map_err(|error| {
-            ApiError::new(
-                StatusCode::BAD_GATEWAY,
-                "DWS_UNAVAILABLE",
-                error.to_string(),
-                true,
-            )
-        })?;
+        .map_err(|error| error.to_string())?;
     let messages = history
         .get("messages")
         .and_then(Value::as_array)
@@ -1487,21 +1595,125 @@ async fn draft_reply(
         .unwrap_or("我")
         .to_string();
     let (system, user, style_samples, target) = build_draft_prompt(&task, &messages, &my_name);
-    let draft = model::complete(&config, &system, &user)
+    let draft = model::complete(&config, &system, &user).await?;
+    Ok(DraftOutcome {
+        draft,
+        model: config.model,
+        context_messages: messages.len(),
+        style_samples,
+        target,
+    })
+}
+
+fn set_draft_status(
+    state: &AppState,
+    task_id: &str,
+    status: &str,
+    error: Option<&str>,
+) -> Option<Task> {
+    let task = state.tasks.get(task_id).ok()?;
+    let mut metadata = task.metadata.clone();
+    metadata["draft_status"] = json!(status);
+    if let Some(error) = error {
+        metadata["draft_error"] = json!(error);
+    }
+    state.tasks.update_metadata(task_id, metadata).ok()
+}
+
+/// 后台自动生成草稿，完成后把草稿写回任务元数据。
+fn spawn_auto_draft(state: AppState, task_id: String) {
+    tokio::spawn(async move {
+        if !state.model.get().is_configured() {
+            if let Some(task) = set_draft_status(&state, &task_id, "skipped", Some("模型未配置"))
+            {
+                let _ = state.events.publish(
+                    "task.updated",
+                    serde_json::to_value(&task).unwrap_or_default(),
+                );
+            }
+            return;
+        }
+        let _permit = state.draft_semaphore.acquire().await;
+        if let Some(task) = set_draft_status(&state, &task_id, "generating", None) {
+            let _ = state.events.publish(
+                "task.updated",
+                serde_json::to_value(&task).unwrap_or_default(),
+            );
+        }
+        match generate_draft_for_task(&state, &task_id).await {
+            Ok(outcome) => {
+                if let Ok(task) = state.tasks.get(&task_id) {
+                    let mut metadata = task.metadata.clone();
+                    metadata["draft"] = json!(outcome.draft);
+                    metadata["draft_status"] = json!("ready");
+                    metadata["draft_model"] = json!(outcome.model);
+                    metadata["draft_context_messages"] = json!(outcome.context_messages);
+                    metadata["draft_style_samples"] = json!(outcome.style_samples);
+                    metadata["draft_target"] = json!(outcome.target);
+                    metadata["draft_at"] = json!(Utc::now());
+                    if let Value::Object(map) = &mut metadata {
+                        map.remove("draft_error");
+                    }
+                    if let Ok(task) = state.tasks.update_metadata(&task_id, metadata) {
+                        let _ = state.events.publish(
+                            "task.draft.ready",
+                            serde_json::to_value(&task).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                if let Some(task) = set_draft_status(&state, &task_id, "failed", Some(&error)) {
+                    let _ = state.events.publish(
+                        "task.draft.failed",
+                        serde_json::to_value(&task).unwrap_or_default(),
+                    );
+                }
+            }
+        }
+    });
+}
+
+async fn draft_reply(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    if !state.model.get().is_configured() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "MODEL_NOT_CONFIGURED",
+            "请先在 Agent 与权限里配置模型",
+            false,
+        ));
+    }
+    let outcome = generate_draft_for_task(&state, &task_id)
         .await
-        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, "MODEL_FAILED", error, true))?;
+        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, "DRAFT_FAILED", error, true))?;
     let _ = state.events.publish(
         "task.draft.generated",
-        json!({ "taskId": task_id, "model": config.model, "contextMessages": messages.len() }),
+        json!({
+            "taskId": task_id,
+            "model": outcome.model,
+            "contextMessages": outcome.context_messages
+        }),
     );
     Ok(Json(ApiResponse {
         ok: true,
         data: json!({
-            "draft": draft,
-            "model": config.model,
-            "contextMessages": messages.len(),
-            "styleSamples": style_samples,
-            "target": target,
+            "draft": outcome.draft,
+            "model": outcome.model,
+            "contextMessages": outcome.context_messages,
+            "styleSamples": outcome.style_samples,
+            "target": outcome.target,
         }),
         request_id: request_id(),
     }))
@@ -1571,6 +1783,10 @@ fn app(state: AppState) -> Router {
             "/api/v1/tasks/{task_id}/cancel",
             axum::routing::post(cancel_task),
         )
+        .route(
+            "/api/v1/tasks/{task_id}/reopen",
+            axum::routing::post(reopen_task),
+        )
         .layer(cors_layer())
         .with_state(state)
 }
@@ -1605,6 +1821,7 @@ async fn main() -> anyhow::Result<()> {
         memory: memory.clone(),
         memory_snapshot,
         model,
+        draft_semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
         tasks: Arc::new(
             FileTaskStore::open(args.data_dir.join("tasks.json"))
                 .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,

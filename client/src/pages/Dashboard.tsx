@@ -59,7 +59,7 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
         <div className="hero-orbit" aria-hidden="true">
           <div className="orbit-inner">
             <div className="orbit-number" data-count={completedToday}>
-              0
+              {completedToday}
             </div>
             <div className="orbit-label">今日完成</div>
           </div>
@@ -69,19 +69,19 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
       <div className="stats-grid">
         <article className="stat-card stagger-in">
           <div className="stat-label">自动执行</div>
-          <div className="stat-value" data-count={tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length}>0</div>
+          <div className="stat-value" data-count={tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length}>{tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length}</div>
         </article>
         <article className="stat-card stagger-in">
           <div className="stat-label">待你确认</div>
-          <div className="stat-value" data-count={pending.length}>0</div>
+          <div className="stat-value" data-count={pending.length}>{pending.length}</div>
         </article>
         <article className="stat-card stagger-in">
           <div className="stat-label">执行中</div>
-          <div className="stat-value" data-count={running}>0</div>
+          <div className="stat-value" data-count={running}>{running}</div>
         </article>
         <article className="stat-card stagger-in">
           <div className="stat-label">风险拦截</div>
-          <div className="stat-value" data-count={risky}>0</div>
+          <div className="stat-value" data-count={risky}>{risky}</div>
         </article>
       </div>
 
@@ -105,7 +105,10 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
                   <span className="approval-main">
                     <span className="approval-title">{task.title}</span>
                     <span className="approval-meta">
-                      {task.requester_id} · {TASK_STATE_LABEL[task.state]} · {RISK_LABEL[task.risk_level]}
+                      {typeof task.metadata?.sender === 'string' && task.metadata.sender.trim()
+                        ? task.metadata.sender
+                        : task.requester_id}{' '}
+                      · {TASK_STATE_LABEL[task.state]} · {RISK_LABEL[task.risk_level]}
                     </span>
                   </span>
                   <span className={`badge ${taskBadge(task)}`}>{TASK_STATE_LABEL[task.state]}</span>

@@ -193,6 +193,7 @@ export function GraphCanvas({ nodes, edges, theme, selectedId, onSelect, onReady
     const palette = paletteFor(theme);
 
     let disposed = false;
+    let rendering = false;
     const graph = new Graph({
       container,
       autoResize: true,
@@ -270,10 +271,24 @@ export function GraphCanvas({ nodes, edges, theme, selectedId, onSelect, onReady
     });
 
     graphRef.current = graph;
-    void graph.render().then(() => {
-      if (disposed) return;
-      void graph.fitView({} as never, { duration: 400 } as never);
-    });
+    rendering = true;
+    void graph
+      .render()
+      .then(() => {
+        if (disposed) return;
+        void graph.fitView({} as never, { duration: 400 } as never);
+      })
+      .catch(() => {})
+      .finally(() => {
+        rendering = false;
+        if (disposed) {
+          try {
+            graph.destroy();
+          } catch {
+            // 画布已销毁
+          }
+        }
+      });
 
     graph.on('afterlayout', () => {
       if (graphRef.current === graph) {
@@ -301,7 +316,9 @@ export function GraphCanvas({ nodes, edges, theme, selectedId, onSelect, onReady
 
     return () => {
       disposed = true;
-      graph.destroy();
+      if (!rendering) {
+        graph.destroy();
+      }
       graphRef.current = null;
     };
     // 只在主题变化时重建画布

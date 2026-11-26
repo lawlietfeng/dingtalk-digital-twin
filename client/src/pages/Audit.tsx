@@ -141,10 +141,10 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
   return (
     <>
       <div className="stats-grid">
-        <article className="stat-card stagger-in"><div className="stat-label">任务总数</div><div className="stat-value" data-count={data.tasks.length}>0</div><div className="stat-note">本机任务存储</div></article>
-        <article className="stat-card stagger-in"><div className="stat-label">已完成</div><div className="stat-value" data-count={completed}>0</div><div className="stat-note">验收通过</div></article>
-        <article className="stat-card stagger-in"><div className="stat-label">待验收</div><div className="stat-value" data-count={review}>0</div><div className="stat-note">需要你确认</div></article>
-        <article className="stat-card stagger-in"><div className="stat-label">失败</div><div className="stat-value" data-count={failed}>0</div><div className="stat-note">不自动重试，等你指令</div></article>
+        <article className="stat-card stagger-in"><div className="stat-label">任务总数</div><div className="stat-value" data-count={data.tasks.length}>{data.tasks.length}</div><div className="stat-note">本机任务存储</div></article>
+        <article className="stat-card stagger-in"><div className="stat-label">已完成</div><div className="stat-value" data-count={completed}>{completed}</div><div className="stat-note">验收通过</div></article>
+        <article className="stat-card stagger-in"><div className="stat-label">待验收</div><div className="stat-value" data-count={review}>{review}</div><div className="stat-note">需要你确认</div></article>
+        <article className="stat-card stagger-in"><div className="stat-label">失败</div><div className="stat-value" data-count={failed}>{failed}</div><div className="stat-note">不自动重试，等你指令</div></article>
       </div>
 
       <div className="audit-layout">

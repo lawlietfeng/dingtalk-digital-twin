@@ -5,6 +5,8 @@ import type {
   DraftResult,
   DwsStatus,
   ModelConfigView,
+  Observation,
+  Settings,
   MemoryGraph,
   MemoryImportResult,
   MemoryStats,
@@ -91,6 +93,31 @@ export class TwinApi {
     return this.request<MemoryStats>('/api/v1/memory/stats');
   }
 
+  getSettings(): Promise<Settings> {
+    return this.request<Settings>('/api/v1/settings');
+  }
+
+  saveSettings(settings: Settings): Promise<Settings> {
+    return this.request<Settings>('/api/v1/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+  }
+
+  listObservations(limit = 100): Promise<Observation[]> {
+    return this.request<Observation[]>(`/api/v1/observations?limit=${limit}`);
+  }
+
+  dismissObservation(id: string): Promise<Observation> {
+    return this.request<Observation>(`/api/v1/observations/${id}/dismiss`, { method: 'POST' });
+  }
+
+  promoteObservation(id: string): Promise<{ observation: Observation; task: Task | null }> {
+    return this.request<{ observation: Observation; task: Task | null }>(
+      `/api/v1/observations/${id}/promote`,
+      { method: 'POST' },
+    );
+  }
   getModel(): Promise<ModelConfigView> {
     return this.request<ModelConfigView>('/api/v1/model');
   }

@@ -51,6 +51,7 @@ export interface ServiceStatus {
   startedAt: string;
   memory: { backend: string; nodes: number; edges: number };
   model: { configured: boolean };
+  settings: Settings;
   dws: { authenticated: boolean; message: string };
 }
 
@@ -133,6 +134,28 @@ export interface SendMessageResult {
   raw: unknown;
 }
 
+export interface Settings {
+  auto_draft: boolean;
+  auto_verify_low_risk: boolean;
+  notifications: boolean;
+  group_mode: 'at_me' | 'all';
+  noise_keywords: string[];
+  media_dir: string;
+}
+
+export interface Observation {
+  id: string;
+  conversation_id: string;
+  conversation_name: string;
+  message_id: string;
+  sender: string;
+  sender_open_dingtalk_id: string;
+  content: string;
+  create_time: string;
+  status: string;
+  reason: string;
+  created_at: string;
+}
 export interface ModelConfigView {
   base_url: string;
   api_key: string;

@@ -107,7 +107,7 @@ function Root() {
   useEffect(() => {
     if (!IS_TAURI) return;
     void invoke('set_pending_count', { count: pendingCount }).catch(() => {});
-    if (pendingCount > lastPending.current) {
+    if (pendingCount > lastPending.current && (data.status?.settings?.notifications ?? true)) {
       void invoke('notify_pending', {
         title: '有新的待确认消息',
         body: `${pendingCount} 个任务需要你确认`,
@@ -206,10 +206,11 @@ function Root() {
         ) : null}
         {page === 'memory' && api ? <Memory data={data} api={api} theme={theme} onRefresh={refresh} /> : null}
         {page === 'agents' && api ? <Agents data={data} api={api} /> : null}
-        {page === 'audit' ? (
+        {page === 'audit' && api ? (
           <Audit
             data={data}
             connection={connection}
+            api={api}
             onRefresh={refresh}
             onDisconnect={() => {
               window.localStorage.removeItem(CONNECTION_KEY);

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
-import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type RiskLevel, type Task, type TaskState } from '../lib/types';
+import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type Observation, type RiskLevel, type Task, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
 import { useToast } from '../hooks/toastContext';
 
@@ -14,7 +14,7 @@ interface TasksProps {
   onRefresh: () => void;
 }
 
-type Filter = 'all' | TaskState;
+type Filter = 'all' | TaskState | 'observations';
 
 const FILTERS: Array<{ key: Filter; label: string; match: (task: Task) => boolean }> = [
   { key: 'all', label: '全部', match: () => true },
@@ -22,6 +22,7 @@ const FILTERS: Array<{ key: Filter; label: string; match: (task: Task) => boolea
   { key: 'running', label: '执行中', match: (task) => task.state === 'running' || task.state === 'queued' },
   { key: 'awaiting_review', label: '待验收', match: (task) => task.state === 'awaiting_review' },
   { key: 'completed', label: '已完成', match: (task) => task.state === 'completed' },
+  { key: 'observations', label: '观察', match: () => false },
 ];
 
 function badgeClass(task: Task): string {
@@ -69,6 +70,23 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   const [dangerOpen, setDangerOpen] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draftMeta, setDraftMeta] = useState<{ model: string; contextMessages: number; styleSamples: number } | null>(null);
+  const [observations, setObservations] = useState<Observation[]>([]);
+  const [obsLoading, setObsLoading] = useState(false);
+
+  const loadObservations = useCallback(async () => {
+    setObsLoading(true);
+    try {
+      setObservations(await api.listObservations(100));
+    } catch {
+      // 观察列表读取失败时保持上次结果
+    } finally {
+      setObsLoading(false);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    if (filter === 'observations') void loadObservations();
+  }, [filter, loadObservations]);
 
   const filtered = useMemo(() => {
     const entry = FILTERS.find((item) => item.key === filter) ?? FILTERS[0];
@@ -149,6 +167,25 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     }
   }
 
+  async function promoteObservation(id: string) {
+    try {
+      const result = await api.promoteObservation(id);
+      toast(result.task ? '已转为任务，正在生成草稿。' : '这条消息已经有任务了。');
+      await loadObservations();
+      onRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '转为任务失败');
+    }
+  }
+
+  async function dismissObservation(id: string) {
+    try {
+      await api.dismissObservation(id);
+      await loadObservations();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '忽略失败');
+    }
+  }
   async function execute() {
     if (!selected || !executePrompt.trim() || busy) return;
     setBusy(true);
@@ -192,10 +229,36 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
             <div>
               <h2>任务队列</h2>
             </div>
-            <span className="badge neutral">共 {filtered.length} 条</span>
+            <span className="badge neutral">共 {filter === 'observations' ? observations.length : filtered.length} 条</span>
           </div>
           <div className="task-list">
-            {filtered.length === 0 ? (
+            {filter === 'observations' ? (
+              obsLoading ? (
+                <div className="empty-state">读取观察…</div>
+              ) : observations.length === 0 ? (
+                <div className="empty-state">暂无观察项。群聊里与你相关但没有直接找你的消息会出现在这里。</div>
+              ) : (
+                observations.map((obs) => (
+                  <article className="observation-card" key={obs.id}>
+                    <div className="observation-head">
+                      <span className="badge neutral">{obs.reason}</span>
+                      <span className="task-meta">
+                        {obs.conversation_name} · {obs.sender} · {formatTime(obs.created_at)}
+                      </span>
+                    </div>
+                    <div className="observation-content">{obs.content}</div>
+                    <div className="detail-actions">
+                      <button className="button small primary" type="button" onClick={() => promoteObservation(obs.id)}>
+                        转为任务
+                      </button>
+                      <button className="button small" type="button" onClick={() => dismissObservation(obs.id)}>
+                        忽略
+                      </button>
+                    </div>
+                  </article>
+                ))
+              )
+            ) : filtered.length === 0 ? (
               <div className="empty-state">这个筛选下暂无任务。收到钉钉消息后，需要你确认的事项会出现在这里。</div>
             ) : (
               filtered.map((task) => (

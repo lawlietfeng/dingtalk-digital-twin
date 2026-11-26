@@ -1,5 +1,7 @@
 mod model;
 mod noise;
+mod observations;
+mod settings;
 
 use axum::{
     Json, Router,
@@ -28,6 +30,8 @@ use twin_risk::{RiskEngine, RiskRequest};
 use twin_tasks::{FileTaskStore, ProposalDraft, TaskStore, TaskStoreError};
 
 use model::{ModelConfig, ModelConfigStore};
+use observations::{Observation, ObservationStore};
+use settings::{Settings, SettingsStore};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -63,6 +67,8 @@ struct AppState {
     memory_snapshot: Arc<MemorySnapshotStore>,
     model: Arc<ModelConfigStore>,
     draft_semaphore: Arc<tokio::sync::Semaphore>,
+    settings: Arc<SettingsStore>,
+    observations: Arc<ObservationStore>,
     tasks: Arc<FileTaskStore>,
     risk: Arc<RiskEngine>,
     workspace_root: PathBuf,
@@ -441,6 +447,7 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
             "startedAt": state.started_at,
             "memory": { "backend": "grafeo", "nodes": counts.0, "edges": counts.1 },
             "model": { "configured": state.model.get().is_configured() },
+            "settings": state.settings.get(),
             "dws": { "authenticated": dws_authenticated, "message": dws_message },
         }),
         request_id: request_id(),
@@ -536,39 +543,99 @@ fn error_response(status: StatusCode, code: &str, message: String) -> ApiError {
     ApiError::new(status, code, message, false)
 }
 
+type AtMeIds = std::sync::Arc<tokio::sync::Mutex<std::collections::HashSet<String>>>;
+
 async fn run_event_listener(
     state: AppState,
     auto_propose_messages: bool,
-    mut shutdown: tokio::sync::watch::Receiver<bool>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
-    let mut child = match tokio::process::Command::new(state.dws.binary())
-        .args(["event", "+listen-im", "--kind", "all-direct", "-f", "json"])
+    let my_name = std::sync::Arc::new(
+        state
+            .dws
+            .auth_status()
+            .await
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("user_name")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            })
+            .unwrap_or_default(),
+    );
+    let at_me_ids: AtMeIds =
+        std::sync::Arc::new(tokio::sync::Mutex::new(std::collections::HashSet::new()));
+    let mut handles = Vec::new();
+    for kind in ["all-direct", "all-group", "at-me"] {
+        handles.push(tokio::spawn(run_listener_kind(
+            state.clone(),
+            kind.to_string(),
+            at_me_ids.clone(),
+            my_name.clone(),
+            shutdown.clone(),
+            auto_propose_messages,
+        )));
+    }
+    let mut rx = shutdown.clone();
+    let _ = rx.changed().await;
+    for handle in handles {
+        let _ = handle.await;
+    }
+}
+
+async fn run_listener_kind(
+    state: AppState,
+    kind: String,
+    at_me_ids: AtMeIds,
+    my_name: std::sync::Arc<String>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+    auto_propose: bool,
+) {
+    loop {
+        if *shutdown.borrow() {
+            break;
+        }
+        match run_listener_once(
+            &state,
+            &kind,
+            &at_me_ids,
+            &my_name,
+            &mut shutdown,
+            auto_propose,
+        )
+        .await
+        {
+            Ok(()) => break,
+            Err(error) => {
+                let _ = state.events.publish(
+                    "dws.listener.failed",
+                    json!({ "kind": kind, "error": error }),
+                );
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
+                    _ = shutdown.changed() => { break; }
+                }
+            }
+        }
+    }
+}
+
+async fn run_listener_once(
+    state: &AppState,
+    kind: &str,
+    at_me_ids: &AtMeIds,
+    my_name: &str,
+    shutdown: &mut tokio::sync::watch::Receiver<bool>,
+    auto_propose: bool,
+) -> Result<(), String> {
+    let mut child = tokio::process::Command::new(state.dws.binary())
+        .args(["event", "+listen-im", "--kind", kind, "-f", "json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-    {
-        Ok(child) => child,
-        Err(error) => {
-            let _ = state
-                .events
-                .publish("dws.listener.failed", json!({ "error": error.to_string() }));
-            return;
-        }
-    };
-
-    let my_name = state
-        .dws
-        .auth_status()
-        .await
-        .ok()
-        .and_then(|value| {
-            value
-                .get("user_name")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-        })
-        .unwrap_or_default();
+        .map_err(|error| error.to_string())?;
 
     let subscribe_id = std::sync::Arc::new(tokio::sync::Mutex::new(None::<String>));
     let stderr_task = if let Some(stderr) = child.stderr.take() {
@@ -588,136 +655,26 @@ async fn run_event_listener(
     };
 
     let Some(stdout) = child.stdout.take() else {
-        return;
+        return Err("listener stdout unavailable".to_string());
     };
     let mut lines = BufReader::new(stdout).lines();
+    let mut clean = false;
     loop {
         tokio::select! {
             line = lines.next_line() => {
                 match line {
                     Ok(Some(line)) => {
-                        let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-                        let _ = state.events.publish("dws.message.received", event.clone());
-                        if !auto_propose_messages { continue; }
-                        let sender = event.get("sender").and_then(|value| value.as_str()).unwrap_or("未知联系人");
-                        let content = event.get("content").and_then(|value| value.as_str()).unwrap_or("");
-                        let requester = event.get("sender_open_dingtalk_id").and_then(|value| value.as_str()).unwrap_or("unknown");
-                        let conversation_id = event.get("conversation_id").and_then(|value| value.as_str()).unwrap_or("");
-                        let message_id = event.get("message_id").and_then(|value| value.as_str()).unwrap_or("");
-                        let create_time = event.get("create_time").and_then(|value| value.as_str()).unwrap_or("");
-                        if let Some(reason) = noise::noise_reason(&event, &my_name) {
-                            let _ = state.events.publish(
-                                "dws.message.filtered",
-                                json!({
-                                    "message_id": message_id,
-                                    "sender": sender,
-                                    "reason": reason,
-                                }),
-                            );
-                            continue;
-                        }
-                        let risk = state.risk.evaluate(&RiskRequest {
-                            content: content.to_string(),
-                            action_type: "message_reply".to_string(),
-                            recipient_kind: Some("direct".to_string()),
-                        });
-                        let existing = state.tasks.list().unwrap_or_default();
-                        let duplicate = existing.iter().any(|task| {
-                            task.metadata.get("message_id").and_then(Value::as_str) == Some(message_id)
-                                || task
-                                    .metadata
-                                    .get("message_ids")
-                                    .and_then(Value::as_array)
-                                    .map(|ids| ids.iter().any(|id| id.as_str() == Some(message_id)))
-                                    .unwrap_or(false)
-                        });
-                        if duplicate {
-                            continue;
-                        }
-                        let open_task = existing
-                            .iter()
-                            .find(|task| {
-                                matches!(
-                                    task.state,
-                                    TaskState::AwaitingOwner | TaskState::Queued | TaskState::Running
-                                ) && task
-                                    .metadata
-                                    .get("conversation_id")
-                                    .and_then(Value::as_str)
-                                    == Some(conversation_id)
-                            })
-                            .cloned();
-
-                        if let Some(task) = open_task {
-                            let mut metadata = task.metadata.clone();
-                            let mut ids = metadata
-                                .get("message_ids")
-                                .and_then(Value::as_array)
-                                .cloned()
-                                .unwrap_or_default();
-                            ids.push(json!(message_id));
-                            if ids.len() > 20 {
-                                let start = ids.len() - 20;
-                                ids.drain(0..start);
-                            }
-                            let count = metadata
-                                .get("message_count")
-                                .and_then(Value::as_i64)
-                                .unwrap_or(0)
-                                + 1;
-                            metadata["message_ids"] = json!(ids);
-                            metadata["message_id"] = json!(message_id);
-                            metadata["message_count"] = json!(count);
-                            metadata["last_message"] = json!(content);
-                            metadata["last_message_time"] = json!(create_time);
-                            metadata["risk"] = serde_json::to_value(&risk).unwrap_or_default();
-                            metadata["draft_status"] = json!("pending");
-                            if let Value::Object(map) = &mut metadata {
-                                map.remove("draft");
-                                map.remove("draft_error");
-                            }
-                            if let Ok(task) = state.tasks.update_metadata(&task.task_id, metadata) {
-                                let _ = state.events.publish(
-                                    "task.updated",
-                                    serde_json::to_value(&task).unwrap_or_default(),
-                                );
-                                spawn_auto_draft(state.clone(), task.task_id.clone());
-                            }
-                            continue;
-                        }
-
-                        let proposal = ProposalDraft::new(
-                            format!("处理来自 {sender} 的消息"),
-                            content.to_string(),
-                            DeliverableType::MessageDraft,
-                            risk.level.clone(),
-                            requester.to_string(),
-                            "owner".to_string(),
-                        ).with_metadata(json!({
-                            "source": "dingtalk",
-                            "sender": sender,
-                            "sender_open_dingtalk_id": requester,
-                            "conversation_id": conversation_id,
-                            "message_id": message_id,
-                            "message_ids": [message_id],
-                            "message_count": 1,
-                            "last_message": content,
-                            "last_message_time": create_time,
-                            "create_time": create_time,
-                            "draft_status": "pending",
-                            "risk": risk
-                        }));
-                        if let Ok(task) = state.tasks.create_proposal(proposal) {
-                            let _ = state.events.publish("task.proposal.created", serde_json::to_value(&task).unwrap_or_default());
-                            spawn_auto_draft(state.clone(), task.task_id.clone());
-                        }
+                        handle_inbound_event(state, kind, at_me_ids, my_name, &line, auto_propose).await;
                     }
                     Ok(None) => break,
-                    Err(_) => break,
+                    Err(error) => return Err(error.to_string()),
                 }
             }
             changed = shutdown.changed() => {
-                if changed.is_ok() && *shutdown.borrow() { break; }
+                if changed.is_ok() && *shutdown.borrow() {
+                    clean = true;
+                    break;
+                }
             }
         }
     }
@@ -730,8 +687,305 @@ async fn run_event_listener(
     if let Some(task) = stderr_task {
         task.abort();
     }
+    if clean {
+        Ok(())
+    } else {
+        Err(format!("{kind} listener exited unexpectedly"))
+    }
 }
 
+fn conversation_name(state: &AppState, conversation_id: &str) -> String {
+    state
+        .memory_snapshot
+        .current()
+        .nodes
+        .iter()
+        .find(|node| {
+            node.properties
+                .get("conversation_id")
+                .and_then(Value::as_str)
+                == Some(conversation_id)
+        })
+        .map(|node| node.label.clone())
+        .unwrap_or_else(|| "群聊".to_string())
+}
+
+struct IncomingMessage<'a> {
+    sender: &'a str,
+    content: &'a str,
+    requester: &'a str,
+    conversation_id: &'a str,
+    message_id: &'a str,
+    create_time: &'a str,
+    conversation_type: &'a str,
+    conversation_name: &'a str,
+}
+
+async fn propose_or_merge(
+    state: &AppState,
+    incoming: &IncomingMessage<'_>,
+    risk: &twin_risk::RiskDecision,
+) -> Option<Task> {
+    let sender = incoming.sender;
+    let content = incoming.content;
+    let requester = incoming.requester;
+    let conversation_id = incoming.conversation_id;
+    let message_id = incoming.message_id;
+    let create_time = incoming.create_time;
+    let conversation_type = incoming.conversation_type;
+    let conversation_name = incoming.conversation_name;
+    let existing = state.tasks.list().unwrap_or_default();
+    let duplicate = existing.iter().any(|task| {
+        task.metadata.get("message_id").and_then(Value::as_str) == Some(message_id)
+            || task
+                .metadata
+                .get("message_ids")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().any(|id| id.as_str() == Some(message_id)))
+                .unwrap_or(false)
+    });
+    if duplicate {
+        return None;
+    }
+    let open_task = existing
+        .iter()
+        .find(|task| {
+            matches!(
+                task.state,
+                TaskState::AwaitingOwner | TaskState::Queued | TaskState::Running
+            ) && task.metadata.get("conversation_id").and_then(Value::as_str)
+                == Some(conversation_id)
+        })
+        .cloned();
+
+    if let Some(task) = open_task {
+        let mut metadata = task.metadata.clone();
+        let mut ids = metadata
+            .get("message_ids")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        ids.push(json!(message_id));
+        if ids.len() > 20 {
+            let start = ids.len() - 20;
+            ids.drain(0..start);
+        }
+        let count = metadata
+            .get("message_count")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            + 1;
+        metadata["message_ids"] = json!(ids);
+        metadata["message_id"] = json!(message_id);
+        metadata["message_count"] = json!(count);
+        metadata["last_message"] = json!(content);
+        metadata["last_message_time"] = json!(create_time);
+        metadata["risk"] = serde_json::to_value(risk).unwrap_or_default();
+        metadata["draft_status"] = json!("pending");
+        if let Value::Object(map) = &mut metadata {
+            map.remove("draft");
+            map.remove("draft_error");
+        }
+        if let Ok(task) = state.tasks.update_metadata(&task.task_id, metadata) {
+            let _ = state.events.publish(
+                "task.updated",
+                serde_json::to_value(&task).unwrap_or_default(),
+            );
+            spawn_auto_draft(state.clone(), task.task_id.clone());
+            return Some(task);
+        }
+        return None;
+    }
+
+    let title = if conversation_type == "group" {
+        format!("{conversation_name} · {sender}")
+    } else {
+        format!("处理来自 {sender} 的消息")
+    };
+    let proposal = ProposalDraft::new(
+        title,
+        content.to_string(),
+        DeliverableType::MessageDraft,
+        risk.level.clone(),
+        requester.to_string(),
+        "owner".to_string(),
+    )
+    .with_metadata(json!({
+        "source": "dingtalk",
+        "conversation_type": conversation_type,
+        "conversation_name": conversation_name,
+        "sender": sender,
+        "sender_open_dingtalk_id": requester,
+        "conversation_id": conversation_id,
+        "message_id": message_id,
+        "message_ids": [message_id],
+        "message_count": 1,
+        "last_message": content,
+        "last_message_time": create_time,
+        "create_time": create_time,
+        "draft_status": "pending",
+        "risk": risk
+    }));
+    match state.tasks.create_proposal(proposal) {
+        Ok(task) => {
+            let _ = state.events.publish(
+                "task.proposal.created",
+                serde_json::to_value(&task).unwrap_or_default(),
+            );
+            spawn_auto_draft(state.clone(), task.task_id.clone());
+            Some(task)
+        }
+        Err(_) => None,
+    }
+}
+
+async fn handle_inbound_event(
+    state: &AppState,
+    kind: &str,
+    at_me_ids: &AtMeIds,
+    my_name: &str,
+    line: &str,
+    auto_propose: bool,
+) {
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        return;
+    };
+    let _ = state.events.publish(
+        "dws.message.received",
+        json!({ "kind": kind, "event": event }),
+    );
+    if !auto_propose {
+        return;
+    }
+    let sender = event
+        .get("sender")
+        .and_then(Value::as_str)
+        .unwrap_or("未知联系人");
+    let content = event.get("content").and_then(Value::as_str).unwrap_or("");
+    let requester = event
+        .get("sender_open_dingtalk_id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let conversation_id = event
+        .get("conversation_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let message_id = event
+        .get("message_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let create_time = event
+        .get("create_time")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    if conversation_id.is_empty() || message_id.is_empty() {
+        return;
+    }
+    let settings = state.settings.get();
+    if let Some(reason) = noise::noise_reason(&event, my_name, &settings.noise_keywords) {
+        let _ = state.events.publish(
+            "dws.message.filtered",
+            json!({
+                "message_id": message_id,
+                "sender": sender,
+                "reason": reason,
+            }),
+        );
+        return;
+    }
+
+    if kind == "at-me" {
+        let mut ids = at_me_ids.lock().await;
+        if ids.len() > 5000 {
+            ids.clear();
+        }
+        ids.insert(message_id.to_string());
+    }
+
+    let risk = state.risk.evaluate(&RiskRequest {
+        content: content.to_string(),
+        action_type: "message_reply".to_string(),
+        recipient_kind: Some(
+            if kind == "all-direct" {
+                "direct"
+            } else {
+                "group"
+            }
+            .to_string(),
+        ),
+    });
+
+    if kind == "all-direct" {
+        propose_or_merge(
+            state,
+            &IncomingMessage {
+                sender,
+                content,
+                requester,
+                conversation_id,
+                message_id,
+                create_time,
+                conversation_type: "direct",
+                conversation_name: "",
+            },
+            &risk,
+        )
+        .await;
+        return;
+    }
+
+    let at_me = kind == "at-me" || at_me_ids.lock().await.contains(message_id);
+    let conversation = conversation_name(state, conversation_id);
+    if at_me || settings.group_mode == "all" {
+        state
+            .observations
+            .promote_by_message(conversation_id, message_id);
+        propose_or_merge(
+            state,
+            &IncomingMessage {
+                sender,
+                content,
+                requester,
+                conversation_id,
+                message_id,
+                create_time,
+                conversation_type: "group",
+                conversation_name: &conversation,
+            },
+            &risk,
+        )
+        .await;
+        return;
+    }
+
+    if state.observations.has_message(conversation_id, message_id) {
+        return;
+    }
+    let (status, reason) = observations::triage(content, my_name);
+    if status == "ignore" {
+        return;
+    }
+    let observation = observations::Observation {
+        id: uuid::Uuid::new_v4().to_string(),
+        conversation_id: conversation_id.to_string(),
+        conversation_name: conversation,
+        message_id: message_id.to_string(),
+        sender: sender.to_string(),
+        sender_open_dingtalk_id: requester.to_string(),
+        content: content.to_string(),
+        create_time: create_time.to_string(),
+        status: status.to_string(),
+        reason,
+        created_at: Utc::now(),
+    };
+    if let Ok(observation) = state.observations.add(observation) {
+        let _ = state.events.publish(
+            "group.message.observed",
+            serde_json::to_value(observation).unwrap_or_default(),
+        );
+    }
+}
 async fn send_dingtalk_message(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -944,7 +1198,8 @@ async fn reply_task(
         .await
     {
         Ok(result) => {
-            let auto_verify = matches!(task.risk_level, RiskLevel::L0 | RiskLevel::L1);
+            let auto_verify = state.settings.get().auto_verify_low_risk
+                && matches!(task.risk_level, RiskLevel::L0 | RiskLevel::L1);
             let mut task = state
                 .tasks
                 .transition(&task_id, TaskState::AwaitingReview)
@@ -1718,6 +1973,162 @@ async fn draft_reply(
         request_id: request_id(),
     }))
 }
+async fn get_settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Settings> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: state.settings.get(),
+        request_id: request_id(),
+    }))
+}
+
+async fn update_settings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(settings): Json<Settings>,
+) -> ApiResult<Settings> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let saved = state.settings.set(settings).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "SETTINGS_SAVE_FAILED",
+            error,
+            false,
+        )
+    })?;
+    let _ = state
+        .events
+        .publish("settings.updated", json!({ "settings": saved }));
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: saved,
+        request_id: request_id(),
+    }))
+}
+#[derive(Debug, serde::Deserialize)]
+struct ObservationQuery {
+    limit: Option<usize>,
+}
+
+async fn list_observations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ObservationQuery>,
+) -> ApiResult<Vec<Observation>> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let limit = query.limit.unwrap_or(100).min(500);
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: state.observations.list(limit),
+        request_id: request_id(),
+    }))
+}
+
+async fn dismiss_observation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(observation_id): Path<String>,
+) -> ApiResult<Observation> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let observation = state
+        .observations
+        .set_status(&observation_id, "dismissed")
+        .map_err(|error| {
+            ApiError::new(StatusCode::NOT_FOUND, "OBSERVATION_NOT_FOUND", error, false)
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: observation,
+        request_id: request_id(),
+    }))
+}
+
+async fn promote_observation(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(observation_id): Path<String>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let observation = state.observations.get(&observation_id).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "OBSERVATION_NOT_FOUND",
+            "observation not found",
+            false,
+        )
+    })?;
+    let risk = state.risk.evaluate(&RiskRequest {
+        content: observation.content.clone(),
+        action_type: "message_reply".to_string(),
+        recipient_kind: Some("group".to_string()),
+    });
+    let task = propose_or_merge(
+        &state,
+        &IncomingMessage {
+            sender: &observation.sender,
+            content: &observation.content,
+            requester: &observation.sender_open_dingtalk_id,
+            conversation_id: &observation.conversation_id,
+            message_id: &observation.message_id,
+            create_time: &observation.create_time,
+            conversation_type: "group",
+            conversation_name: &observation.conversation_name,
+        },
+        &risk,
+    )
+    .await;
+    let updated = state
+        .observations
+        .set_status(&observation_id, "promoted")
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "OBSERVATION_UPDATE_FAILED",
+                error,
+                false,
+            )
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "observation": updated, "task": task }),
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -1735,6 +2146,16 @@ fn app(state: AppState) -> Router {
             axum::routing::post(test_model_connection),
         )
         .route("/api/v1/model/list", get(list_model_catalog))
+        .route("/api/v1/observations", get(list_observations))
+        .route(
+            "/api/v1/observations/{observation_id}/dismiss",
+            axum::routing::post(dismiss_observation),
+        )
+        .route(
+            "/api/v1/observations/{observation_id}/promote",
+            axum::routing::post(promote_observation),
+        )
+        .route("/api/v1/settings", get(get_settings).put(update_settings))
         .route(
             "/api/v1/memory/initialize",
             axum::routing::post(initialize_memory),
@@ -1806,6 +2227,10 @@ async fn main() -> anyhow::Result<()> {
     let memory = Arc::new(GrafeoMemoryStore::default());
     let memory_snapshot = Arc::new(MemorySnapshotStore::open(args.data_dir.join("memory.json")));
     let model = Arc::new(ModelConfigStore::open(args.data_dir.join("model.json")));
+    let settings = Arc::new(SettingsStore::open(args.data_dir.join("settings.json")));
+    let observations = Arc::new(ObservationStore::open(
+        args.data_dir.join("observations.json"),
+    ));
     {
         let loaded = memory_snapshot.current();
         for node in loaded.nodes {
@@ -1822,6 +2247,8 @@ async fn main() -> anyhow::Result<()> {
         memory_snapshot,
         model,
         draft_semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
+        settings,
+        observations,
         tasks: Arc::new(
             FileTaskStore::open(args.data_dir.join("tasks.json"))
                 .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,

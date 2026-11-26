@@ -1,12 +1,14 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { TwinData } from '../hooks/useTwin';
-import type { Connection } from '../lib/types';
+import type { TwinApi } from '../lib/api';
+import type { Connection, Settings } from '../lib/types';
 import { TASK_STATE_LABEL } from '../lib/types';
 import { useToast } from '../hooks/toastContext';
 
 interface AuditProps {
   data: TwinData;
   connection: Connection;
+  api: TwinApi;
   onDisconnect: () => void;
   onRefresh: () => void;
 }
@@ -21,12 +23,33 @@ function download(name: string, content: string, type = 'application/json') {
   URL.revokeObjectURL(url);
 }
 
-export function Audit({ data, connection, onDisconnect, onRefresh }: AuditProps) {
+export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditProps) {
   const toast = useToast();
   const events = useMemo(() => data.events.slice(0, 12), [data.events]);
   const completed = data.tasks.filter((task) => task.state === 'completed').length;
   const review = data.tasks.filter((task) => task.state === 'awaiting_review').length;
   const failed = data.tasks.filter((task) => task.state === 'failed').length;
+  const [draft, setDraft] = useState<Settings | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    if (!draft && data.status?.settings) setDraft(data.status.settings);
+  }, [data.status?.settings, draft]);
+
+  async function saveSettings() {
+    if (!draft) return;
+    setSavingSettings(true);
+    try {
+      const saved = await api.saveSettings(draft);
+      setDraft(saved);
+      toast('设置已保存。');
+      onRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '保存设置失败');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
 
   function exportAll() {
     download(
@@ -135,6 +158,82 @@ export function Audit({ data, connection, onDisconnect, onRefresh }: AuditProps)
           </div>
         </section>
       </div>
+
+      <section className="panel stagger-in settings-panel">
+        <div className="panel-header">
+          <div>
+            <h2>自动化设置</h2>
+          </div>
+          <button className="button small primary" type="button" onClick={saveSettings} disabled={savingSettings || !draft}>
+            {savingSettings ? '保存中…' : '保存'}
+          </button>
+        </div>
+        {draft ? (
+          <div className="settings-grid">
+            <label className="setting-toggle">
+              <span>自动起草</span>
+              <input
+                type="checkbox"
+                checked={draft.auto_draft}
+                onChange={(event) => setDraft({ ...draft, auto_draft: event.target.checked })}
+              />
+            </label>
+            <label className="setting-toggle">
+              <span>低风险自动验收</span>
+              <input
+                type="checkbox"
+                checked={draft.auto_verify_low_risk}
+                onChange={(event) => setDraft({ ...draft, auto_verify_low_risk: event.target.checked })}
+              />
+            </label>
+            <label className="setting-toggle">
+              <span>桌面通知</span>
+              <input
+                type="checkbox"
+                checked={draft.notifications}
+                onChange={(event) => setDraft({ ...draft, notifications: event.target.checked })}
+              />
+            </label>
+            <label className="field-label">
+              群聊策略
+              <select
+                className="field-select"
+                value={draft.group_mode}
+                onChange={(event) =>
+                  setDraft({ ...draft, group_mode: event.target.value as Settings['group_mode'] })
+                }
+              >
+                <option value="at_me">只处理 @我</option>
+                <option value="all">全部群消息都建任务</option>
+              </select>
+            </label>
+            <label className="field-label">
+              噪音关键词（逗号分隔）
+              <input
+                className="field-input"
+                value={draft.noise_keywords.join(',')}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    noise_keywords: event.target.value
+                      .split(/[,，]/)
+                      .map((item) => item.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </label>
+            <label className="field-label">
+              媒体缓存目录
+              <input
+                className="field-input"
+                value={draft.media_dir}
+                onChange={(event) => setDraft({ ...draft, media_dir: event.target.value })}
+              />
+            </label>
+          </div>
+        ) : null}
+      </section>
     </>
   );
 }

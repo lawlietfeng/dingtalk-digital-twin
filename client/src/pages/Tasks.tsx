@@ -352,6 +352,39 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 </p>
               </div>
 
+              {typeof selected.metadata?.media_path === 'string' && selected.metadata.media_path ? (
+                <div className="detail-block">
+                  <h3>附件</h3>
+                  {selected.metadata.media_type === 'image' ? (
+                    <img
+                      className="task-media"
+                      src={api.mediaUrl(String(selected.metadata.media_path))}
+                      alt="消息图片"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <a
+                      className="button small"
+                      href={api.mediaUrl(String(selected.metadata.media_path))}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      打开附件
+                    </a>
+                  )}
+                  {Number(selected.metadata?.media_size ?? 0) > 0 ? (
+                    <div className="draft-meta">
+                      {(Number(selected.metadata.media_size) / 1024 / 1024).toFixed(1)} MB
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {selected.metadata?.media_error ? (
+                <div className="draft-meta">
+                  <span className="badge blue">附件下载失败</span>
+                  <span>{String(selected.metadata.media_error)}</span>
+                </div>
+              ) : null}
               {replyContext(selected) && selected.state !== 'completed' && selected.state !== 'canceled' && selected.state !== 'failed' ? (
                 <div className="detail-block">
                   <h3>代我回复</h3>

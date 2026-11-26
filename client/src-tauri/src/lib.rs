@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{Manager, RunEvent};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
 #[cfg(windows)]
@@ -128,6 +129,21 @@ fn start_service(data_dir: &Path, token: &str) -> Result<Option<Child>, String> 
 }
 
 #[tauri::command]
+fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager.enable().map_err(|error| error.to_string())?;
+    } else {
+        manager.disable().map_err(|error| error.to_string())?;
+    }
+    manager.is_enabled().map_err(|error| error.to_string())
+}
+#[tauri::command]
 fn set_pending_count(app: tauri::AppHandle, count: usize) {
     let label = if count > 0 {
         format!("Lawliet · {count} 条待确认")
@@ -161,7 +177,17 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![bootstrap, set_pending_count, notify_pending])
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .invoke_handler(tauri::generate_handler![
+            bootstrap,
+            set_pending_count,
+            notify_pending,
+            get_autostart,
+            set_autostart
+        ])
         .setup(|app| {
             let data_dir = app
                 .path()

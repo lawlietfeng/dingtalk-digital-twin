@@ -62,6 +62,7 @@ pub trait TaskStore: Send + Sync {
     fn list(&self) -> Result<Vec<Task>, TaskStoreError>;
     fn transition(&self, task_id: &str, next: TaskState) -> Result<Task, TaskStoreError>;
     fn update_metadata(&self, task_id: &str, metadata: Value) -> Result<Task, TaskStoreError>;
+    fn remove(&self, task_id: &str) -> Result<(), TaskStoreError>;
 }
 
 #[derive(Default)]
@@ -134,6 +135,15 @@ impl TaskStore for InMemoryTaskStore {
         task.metadata = metadata;
         task.updated_at = chrono::Utc::now();
         Ok(task.clone())
+    }
+
+    fn remove(&self, task_id: &str) -> Result<(), TaskStoreError> {
+        self.tasks
+            .write()
+            .map_err(|_| TaskStoreError::LockPoisoned)?
+            .remove(task_id)
+            .map(|_| ())
+            .ok_or_else(|| TaskStoreError::NotFound(task_id.to_string()))
     }
 }
 
@@ -280,6 +290,21 @@ impl TaskStore for FileTaskStore {
             return Err(error);
         }
         Ok(updated)
+    }
+
+    fn remove(&self, task_id: &str) -> Result<(), TaskStoreError> {
+        let mut tasks = self
+            .tasks
+            .write()
+            .map_err(|_| TaskStoreError::LockPoisoned)?;
+        let previous = tasks
+            .remove(task_id)
+            .ok_or_else(|| TaskStoreError::NotFound(task_id.to_string()))?;
+        if let Err(error) = self.persist(&tasks) {
+            tasks.insert(previous.task_id.clone(), previous);
+            return Err(error);
+        }
+        Ok(())
     }
 }
 #[cfg(test)]

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import type { TwinData } from '../hooks/useTwin';
 import type { TwinApi } from '../lib/api';
 import type { Connection, Settings } from '../lib/types';
@@ -31,11 +32,18 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
   const failed = data.tasks.filter((task) => task.state === 'failed').length;
   const [draft, setDraft] = useState<Settings | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [autostart, setAutostart] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!draft && data.status?.settings) setDraft(data.status.settings);
   }, [data.status?.settings, draft]);
 
+  useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    void invoke<boolean>('get_autostart')
+      .then(setAutostart)
+      .catch(() => setAutostart(null));
+  }, []);
   async function saveSettings() {
     if (!draft) return;
     setSavingSettings(true);
@@ -59,12 +67,24 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
     toast('已导出任务、事件和记忆统计。');
   }
 
-  function backup() {
-    download(
-      `lawliet-backup-${Date.now()}.json`,
-      JSON.stringify({ version: 1, createdAt: new Date().toISOString(), model: window.localStorage.getItem('lawliet-model-config'), permission: window.localStorage.getItem('lawliet-workspace-permission'), tasks: data.tasks }, null, 2),
-    );
-    toast('已创建本地备份文件。');
+  async function backup() {
+    try {
+      const bundle = await api.backup();
+      download(`lawliet-backup-${Date.now()}.json`, JSON.stringify(bundle, null, 2));
+      toast('已导出完整本地备份。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '备份失败');
+    }
+  }
+
+  async function cleanupNoise() {
+    try {
+      const result = await api.cleanupNoise();
+      toast(`已清理 ${result.removed} 条噪音任务。`);
+      onRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '清理失败');
+    }
   }
 
   return (
@@ -145,6 +165,7 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
           <div className="detail-actions">
             <button className="button small" type="button" onClick={() => { onRefresh(); toast('已刷新本地数据。'); }}>刷新数据</button>
             <button className="button small" type="button" onClick={backup}>立即备份</button>
+            <button className="button small" type="button" onClick={cleanupNoise}>清理噪音任务</button>
           </div>
           <div className="setting-list">
             <div className="setting-row"><span>本地服务</span><span className="setting-value">{connection.baseUrl}</span></div>
@@ -192,6 +213,23 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
                 type="checkbox"
                 checked={draft.notifications}
                 onChange={(event) => setDraft({ ...draft, notifications: event.target.checked })}
+              />
+            </label>
+            <label className="setting-toggle">
+              <span>开机自启</span>
+              <input
+                type="checkbox"
+                checked={autostart ?? false}
+                disabled={autostart === null}
+                onChange={async (event) => {
+                  try {
+                    const enabled = await invoke<boolean>('set_autostart', { enabled: event.target.checked });
+                    setAutostart(enabled);
+                    toast(enabled ? '已开启开机自启。' : '已关闭开机自启。');
+                  } catch (error) {
+                    toast(error instanceof Error ? error.message : '设置开机自启失败');
+                  }
+                }}
               />
             </label>
             <label className="field-label">

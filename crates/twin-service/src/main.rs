@@ -697,6 +697,135 @@ async fn run_listener_once(
     }
 }
 
+fn extract_media_id(content: &str) -> Option<String> {
+    let after = content.split("mediaId=").nth(1)?;
+    let value = after
+        .split(|character: char| character == ')' || character == ']' || character.is_whitespace())
+        .next()?
+        .trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn media_dir_path(state: &AppState) -> std::path::PathBuf {
+    let configured = state.settings.get().media_dir;
+    let path = std::path::PathBuf::from(&configured);
+    if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| std::path::PathBuf::from("."))
+            .join(path)
+    }
+}
+
+fn media_kind(file: &str) -> &'static str {
+    let lower = file.to_lowercase();
+    if [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+    {
+        "image"
+    } else if [".mp4", ".mov", ".webm", ".m4v"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+    {
+        "video"
+    } else if [".mp3", ".wav", ".amr", ".m4a"]
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+    {
+        "audio"
+    } else {
+        "file"
+    }
+}
+
+fn mime_for(file: &str) -> &'static str {
+    let lower = file.to_lowercase();
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".pdf") {
+        "application/pdf"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn spawn_media_download(
+    state: AppState,
+    task_id: String,
+    resource_id: String,
+    message_id: String,
+    conversation_id: String,
+) {
+    tokio::spawn(async move {
+        let dir = media_dir_path(&state);
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            let _ = state.events.publish(
+                "task.media.failed",
+                json!({ "taskId": task_id, "error": error.to_string() }),
+            );
+            return;
+        }
+        match state
+            .dws
+            .download_media(&resource_id, &message_id, &conversation_id, &dir)
+            .await
+        {
+            Ok(value) => {
+                let local = value
+                    .get("localPath")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if local.is_empty() {
+                    return;
+                }
+                let size = value.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0);
+                if let Ok(task) = state.tasks.get(&task_id) {
+                    let mut metadata = task.metadata.clone();
+                    metadata["media_path"] = json!(local);
+                    metadata["media_size"] = json!(size);
+                    metadata["media_type"] = json!(media_kind(&local));
+                    if let Value::Object(map) = &mut metadata {
+                        map.remove("media_error");
+                    }
+                    if let Ok(task) = state.tasks.update_metadata(&task_id, metadata) {
+                        let _ = state.events.publish(
+                            "task.media.ready",
+                            serde_json::to_value(&task).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                if let Ok(task) = state.tasks.get(&task_id) {
+                    let mut metadata = task.metadata.clone();
+                    metadata["media_error"] = json!(error.to_string());
+                    let _ = state.tasks.update_metadata(&task_id, metadata);
+                }
+                let _ = state.events.publish(
+                    "task.media.failed",
+                    json!({ "taskId": task_id, "error": error.to_string() }),
+                );
+            }
+        }
+    });
+}
 fn conversation_name(state: &AppState, conversation_id: &str) -> String {
     state
         .memory_snapshot
@@ -920,7 +1049,7 @@ async fn handle_inbound_event(
     });
 
     if kind == "all-direct" {
-        propose_or_merge(
+        let task = propose_or_merge(
             state,
             &IncomingMessage {
                 sender,
@@ -935,6 +1064,15 @@ async fn handle_inbound_event(
             &risk,
         )
         .await;
+        if let (Some(task), Some(media_id)) = (task, extract_media_id(content)) {
+            spawn_media_download(
+                state.clone(),
+                task.task_id.clone(),
+                media_id,
+                message_id.to_string(),
+                conversation_id.to_string(),
+            );
+        }
         return;
     }
 
@@ -944,7 +1082,7 @@ async fn handle_inbound_event(
         state
             .observations
             .promote_by_message(conversation_id, message_id);
-        propose_or_merge(
+        let task = propose_or_merge(
             state,
             &IncomingMessage {
                 sender,
@@ -959,6 +1097,15 @@ async fn handle_inbound_event(
             &risk,
         )
         .await;
+        if let (Some(task), Some(media_id)) = (task, extract_media_id(content)) {
+            spawn_media_download(
+                state.clone(),
+                task.task_id.clone(),
+                media_id,
+                message_id.to_string(),
+                conversation_id.to_string(),
+            );
+        }
         return;
     }
 
@@ -2292,6 +2439,119 @@ async fn update_conversation_profile(
         request_id: request_id(),
     }))
 }
+#[derive(Debug, serde::Deserialize)]
+struct MediaQuery {
+    token: Option<String>,
+}
+
+async fn media_file(
+    State(state): State<AppState>,
+    Path(file): Path<String>,
+    Query(query): Query<MediaQuery>,
+) -> axum::response::Response {
+    if query.token.as_deref() != Some(state.token.as_str()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if file.is_empty() || file.contains("..") || file.contains('/') || file.contains('\\') {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let path = media_dir_path(&state).join(&file);
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let headers = [
+                (axum::http::header::CONTENT_TYPE, mime_for(&file)),
+                (axum::http::header::CACHE_CONTROL, "private, max-age=3600"),
+            ];
+            (headers, bytes).into_response()
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+async fn backup_data(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let model = state.model.get();
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({
+            "version": 1,
+            "createdAt": Utc::now(),
+            "settings": state.settings.get(),
+            "persona": {
+                "global": state.persona.global(),
+                "conversations": state.persona.conversations(),
+            },
+            "tasks": state.tasks.list().unwrap_or_default(),
+            "observations": state.observations.list(5000),
+            "memory": state.memory_snapshot.current(),
+            "model": {
+                "base_url": model.base_url,
+                "model": model.model,
+                "context_window": model.context_window,
+                "reasoning": model.reasoning,
+            }
+        }),
+        request_id: request_id(),
+    }))
+}
+
+async fn cleanup_noise(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let my_name = state
+        .dws
+        .auth_status()
+        .await
+        .ok()
+        .and_then(|value| {
+            value
+                .get("user_name")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .unwrap_or_default();
+    let keywords = state.settings.get().noise_keywords;
+    let tasks = state.tasks.list().unwrap_or_default();
+    let mut removed = 0;
+    for task in tasks {
+        let sender = task
+            .metadata
+            .get("sender")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let is_noise = (!my_name.is_empty() && sender == my_name)
+            || keywords.iter().any(|keyword| sender.contains(keyword));
+        if is_noise && state.tasks.remove(&task.task_id).is_ok() {
+            removed += 1;
+        }
+    }
+    let _ = state
+        .events
+        .publish("maintenance.cleanup", json!({ "removed": removed }));
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "removed": removed }),
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -2319,6 +2579,12 @@ fn app(state: AppState) -> Router {
             axum::routing::post(promote_observation),
         )
         .route("/api/v1/settings", get(get_settings).put(update_settings))
+        .route("/api/v1/media/{file}", get(media_file))
+        .route("/api/v1/backup", get(backup_data))
+        .route(
+            "/api/v1/maintenance/cleanup-noise",
+            axum::routing::post(cleanup_noise),
+        )
         .route("/api/v1/persona", get(get_persona))
         .route(
             "/api/v1/persona/global",

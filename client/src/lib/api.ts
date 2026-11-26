@@ -122,6 +122,13 @@ export class TwinApi {
       { method: 'PUT', body: JSON.stringify(profile) },
     );
   }
+  backup(): Promise<unknown> {
+    return this.request<unknown>('/api/v1/backup');
+  }
+
+  cleanupNoise(): Promise<{ removed: number }> {
+    return this.request<{ removed: number }>('/api/v1/maintenance/cleanup-noise', { method: 'POST' });
+  }
   getSettings(): Promise<Settings> {
     return this.request<Settings>('/api/v1/settings');
   }
@@ -173,6 +180,9 @@ export class TwinApi {
     });
   }
 
+  mediaUrl(file: string): string {
+    return `${this.baseUrl}/api/v1/media/${encodeURIComponent(file)}?token=${encodeURIComponent(this.token)}`;
+  }
   draftReply(taskId: string): Promise<DraftResult> {
     return this.request<DraftResult>(`/api/v1/tasks/${taskId}/draft`, { method: 'POST' });
   }

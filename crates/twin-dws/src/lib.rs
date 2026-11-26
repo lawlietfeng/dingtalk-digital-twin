@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::path::Path;
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -71,6 +72,44 @@ impl DwsClient {
             .map_err(|error| DwsError::InvalidJson(format!("{error}: {stdout}")))
     }
 
+    /// 下载消息里的图片/文件资源，返回 DWS 的 JSON（含 localPath）。
+    pub async fn download_media(
+        &self,
+        resource_id: &str,
+        message_id: &str,
+        conversation_id: &str,
+        output_dir: &Path,
+    ) -> Result<Value, DwsError> {
+        let output = tokio::process::Command::new(&self.binary)
+            .args([
+                "chat",
+                "+messages-resource-download",
+                "--resource-id",
+                resource_id,
+                "--message-id",
+                message_id,
+                "--open-conversation-id",
+                conversation_id,
+                "--output",
+                ".",
+                "--yes",
+                "-f",
+                "json",
+            ])
+            .current_dir(output_dir)
+            .output()
+            .await
+            .map_err(|error| DwsError::StartFailed(error.to_string()))?;
+        if !output.status.success() {
+            return Err(DwsError::CommandFailed {
+                code: output.status.code().unwrap_or(-1),
+                stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            });
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        serde_json::from_str(stdout.trim())
+            .map_err(|error| DwsError::InvalidJson(format!("{error}: {stdout}")))
+    }
     /// 读取指定会话最近的消息（只读）。
     pub async fn list_messages(
         &self,

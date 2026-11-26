@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
 import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type RiskLevel, type Task, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
@@ -53,7 +55,7 @@ function replyContext(task: Task) {
 
 export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProps) {
   const toast = useToast();
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<Filter>('awaiting_owner');
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
@@ -249,8 +251,27 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
 
               <div className="detail-block">
                 <h3>目标</h3>
-                <p>{selected.objective || '未填写目标。'}</p>
+                <div className="markdown-body">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {selected.objective || '未填写目标。'}
+                  </ReactMarkdown>
+                </div>
               </div>
+
+              {typeof selected.metadata?.last_message === 'string' &&
+              selected.metadata.last_message !== selected.objective &&
+              Number(selected.metadata?.message_count ?? 0) > 1 ? (
+                <div className="detail-block">
+                  <h3>
+                    最新消息 <span className="badge neutral">{String(selected.metadata.message_count)} 条</span>
+                  </h3>
+                  <div className="markdown-body">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {String(selected.metadata.last_message)}
+                    </ReactMarkdown>
+                  </div>
+                </div>
+              ) : null}
 
               <div className="detail-block risk-block">
                 <h3>风险与边界</h3>

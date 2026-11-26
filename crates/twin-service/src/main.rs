@@ -1988,7 +1988,19 @@ fn build_draft_prompt(
 
     let mut transcript = String::new();
     let mut style_samples: Vec<String> = Vec::new();
-    let mut target = String::new();
+    let is_group = task
+        .metadata
+        .get("conversation_type")
+        .and_then(Value::as_str)
+        == Some("group");
+    // 群聊里第一个非本人发言不一定是提问人，优先使用任务记录的触发人。
+    let mut target = task
+        .metadata
+        .get("sender")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
 
     for message in ordered {
         let sender = message.get("sender").and_then(Value::as_str).unwrap_or("");
@@ -2059,9 +2071,14 @@ fn build_draft_prompt(
         .filter(|value| !value.is_empty())
         .unwrap_or("（暂无会话备注）");
 
+    let group_rule = if is_group {
+        format!("当前是群聊，回复会发回原群。回复对象是 {target}，不要误称其他群成员。\n")
+    } else {
+        String::new()
+    };
     let system = format!(
         "你是 {my_name} 的数字分身，代替本人在钉钉上回复消息。\n\
-全局人设：\n\
+{group_rule}全局人设：\n\
 - 语气基线：{global_tone}\n\
 - 原则：{principles}\n\
 - 边界：{boundaries}\n\
@@ -2076,7 +2093,7 @@ fn build_draft_prompt(
 3. 不承诺具体时间、价格、金额或合同条款；遇到这类内容，回复“我看一下，稍后回你”。\n\
 4. 不替本人做决定。\n\
 5. 语气自然、简洁，先给结论，再补一句背景。\n\
-对方：{target}\n\
+回复对象：{target}\n\
 本人最近说过的话（模仿语气，不要照抄）：\n{style}"
     );
     let user =
@@ -4253,6 +4270,27 @@ mod tests {
         assert!(system.contains("我看一下"));
         assert!(user.contains("收到测试"));
     }
+    #[test]
+    fn group_draft_uses_task_sender_as_target() {
+        let mut task = Task::new(
+            "群里回复",
+            "测试",
+            DeliverableType::MessageDraft,
+            RiskLevel::L1,
+            "kira",
+            "owner",
+        );
+        task.metadata = json!({ "conversation_type": "group", "sender": "kira" });
+        let messages = vec![
+            json!({ "sender": "路人甲", "text": "随便说说" }),
+            json!({ "sender": "kira", "text": "@我 说说话" }),
+        ];
+        let (system, _user, _style, target) =
+            build_draft_prompt(&task, &messages, "我", &GlobalPersona::default(), None);
+        assert_eq!(target, "kira");
+        assert!(system.contains("当前是群聊"));
+    }
+
     #[test]
     fn constant_time_compare_works() {
         assert!(constant_time_eq(b"abc", b"abc"));

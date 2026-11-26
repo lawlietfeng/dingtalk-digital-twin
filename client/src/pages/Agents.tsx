@@ -15,9 +15,20 @@ function loadModel(): ModelConfig {
   } catch {
     // 忽略损坏配置
   }
-  return { baseUrl: '', apiKey: '', model: '', contextWindow: 128000, reasoning: 'high' };
+  return { baseUrl: '', apiKey: '', model: '', contextWindow: 256000, reasoning: 'high' };
 }
 
+const CONTEXT_OPTIONS = [
+  { value: 128000, label: '128K' },
+  { value: 256000, label: '256K' },
+  { value: 512000, label: '512K' },
+  { value: 1000000, label: '1M' },
+];
+
+function formatContext(value: number): string {
+  if (value >= 1000000) return `${(value / 1000000).toFixed(value % 1000000 === 0 ? 0 : 1)}M`;
+  return `${Math.round(value / 1000)}K`;
+}
 export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
   const toast = useToast();
   const [model, setModel] = useState<ModelConfig>(loadModel);
@@ -242,12 +253,20 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
                 ) : null}
                 <label className="field-label">
                   上下文窗口
-                  <input
-                    className="field-input"
-                    type="number"
-                    value={model.contextWindow}
+                  <select
+                    className="field-select"
+                    value={String(model.contextWindow)}
                     onChange={(event) => setModel({ ...model, contextWindow: Number(event.target.value) })}
-                  />
+                  >
+                    {CONTEXT_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                    {CONTEXT_OPTIONS.some((option) => option.value === model.contextWindow) ? null : (
+                      <option value={model.contextWindow}>{formatContext(model.contextWindow)}</option>
+                    )}
+                  </select>
                 </label>
               </div>
               <label className="field-label">
@@ -290,7 +309,7 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
                 </div>
                 <div className="model-facts">
                   <div><div className="fact-label">Base URL</div><div className="fact-value">{model.baseUrl}</div></div>
-                  <div><div className="fact-label">上下文窗口</div><div className="fact-value">{Math.round(model.contextWindow / 1000)}k</div></div>
+                  <div><div className="fact-label">上下文窗口</div><div className="fact-value">{formatContext(model.contextWindow)}</div></div>
                   <div><div className="fact-label">思考等级</div><div className="fact-value">{model.reasoning}</div></div>
                   <div><div className="fact-label">能力</div><div className="fact-value">流式 · 工具调用 · JSON</div></div>
                 </div>

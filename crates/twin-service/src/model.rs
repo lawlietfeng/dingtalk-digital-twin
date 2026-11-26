@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 fn default_context_window() -> u32 {
-    128_000
+    256_000
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

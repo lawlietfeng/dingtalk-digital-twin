@@ -1253,7 +1253,7 @@ async fn update_model_config(
         base_url: request.base_url.trim().to_string(),
         api_key,
         model: request.model.trim().to_string(),
-        context_window: request.context_window.unwrap_or(128_000),
+        context_window: request.context_window.unwrap_or(256_000),
         reasoning: request.reasoning.unwrap_or_else(|| "high".to_string()),
     };
     let saved = state.model.set(config).map_err(|error| {
@@ -1428,9 +1428,19 @@ async fn draft_reply(
             false,
         ));
     }
+    let context_window = config.context_window.max(128_000);
+    let history_limit = if context_window >= 1_000_000 {
+        200
+    } else if context_window >= 512_000 {
+        120
+    } else if context_window >= 256_000 {
+        80
+    } else {
+        50
+    };
     let history = state
         .dws
-        .list_messages(&conversation_id, 30)
+        .list_messages(&conversation_id, history_limit)
         .await
         .map_err(|error| {
             ApiError::new(

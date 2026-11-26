@@ -765,22 +765,25 @@ async fn reply_task(
             false,
         ));
     }
-    let task = state.tasks.get(&task_id).map_err(task_error)?;
+    let mut task = state.tasks.get(&task_id).map_err(task_error)?;
     let target = task
         .metadata
         .get("sender_open_dingtalk_id")
         .and_then(|value| value.as_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     let conversation_id = task
         .metadata
         .get("conversation_id")
         .and_then(|value| value.as_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     let message_id = task
         .metadata
         .get("message_id")
         .and_then(|value| value.as_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     if target.is_empty() || conversation_id.is_empty() || message_id.is_empty() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -789,9 +792,31 @@ async fn reply_task(
             false,
         ));
     }
+    // 主人在任务详情里点“发送并回读”，这个动作本身就是确认：
+    // 待确认任务先进入排队，再进入执行。
+    if task.state == TaskState::AwaitingOwner {
+        task = state
+            .tasks
+            .transition(&task_id, TaskState::Queued)
+            .map_err(task_error)?;
+        let _ = state.events.publish(
+            "task.state.changed",
+            serde_json::to_value(&task).unwrap_or_default(),
+        );
+    }
+    if task.state != TaskState::Queued {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "TASK_STATE_INVALID",
+            format!("task is not replyable from state {:?}", task.state),
+            false,
+        ));
+    }
+
+    // 状态确认可发送后，才修改已读，避免失败时留下副作用。
     state
         .gateway
-        .mark_read(conversation_id, message_id)
+        .mark_read(&conversation_id, &message_id)
         .await
         .map_err(|error| {
             ApiError::new(
@@ -815,7 +840,7 @@ async fn reply_task(
     match state
         .gateway
         .send_message(SendMessageRequest {
-            target_open_dingtalk_id: target.to_string(),
+            target_open_dingtalk_id: target.clone(),
             content: request.content,
             idempotency_key,
         })

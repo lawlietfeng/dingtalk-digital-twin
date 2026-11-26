@@ -3014,6 +3014,251 @@ async fn tool_create_record(
         request_id: request_id(),
     }))
 }
+#[derive(Debug, serde::Deserialize)]
+struct DocUpdateRequest {
+    node: String,
+    content: String,
+    mode: String,
+}
+
+async fn tool_update_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DocUpdateRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let mode = match request.mode.as_str() {
+        "append" => "append",
+        "overwrite" => "overwrite",
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "INVALID_MODE",
+                "mode 只能是 append 或 overwrite",
+                false,
+            ));
+        }
+    };
+    let args = vec![
+        "doc",
+        "update",
+        "--node",
+        request.node.as_str(),
+        "--content",
+        request.content.as_str(),
+        "--mode",
+        mode,
+        "--yes",
+        "-f",
+        "json",
+    ];
+    let value = state.dws.run_json(&args).await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "DOC_UPDATE_FAILED",
+            error.to_string(),
+            true,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct DriveDownloadRequest {
+    node: String,
+    filename: String,
+}
+
+async fn tool_download_drive(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DriveDownloadRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let filename = request.filename.trim();
+    if filename.is_empty()
+        || filename.contains("..")
+        || filename.contains('/')
+        || filename.contains('\\')
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "INVALID_FILENAME",
+            "文件名不合法",
+            false,
+        ));
+    }
+    let dir = media_dir_path(&state);
+    std::fs::create_dir_all(&dir).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "MEDIA_DIR_FAILED",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let args = vec![
+        "drive",
+        "+download",
+        "--node",
+        request.node.as_str(),
+        "--output",
+        filename,
+        "--yes",
+        "-f",
+        "json",
+    ];
+    let value = state
+        .dws
+        .run_json_in_dir(&args, &dir)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "DRIVE_DOWNLOAD_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "filename": filename, "result": value }),
+        request_id: request_id(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct RecordUpdateRequest {
+    base_id: String,
+    table_id: String,
+    records: Value,
+}
+
+async fn tool_update_record(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<RecordUpdateRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let records = serde_json::to_string(&request.records).map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "RECORDS_INVALID",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let args = vec![
+        "aitable",
+        "record",
+        "update",
+        "--base-id",
+        request.base_id.as_str(),
+        "--table-id",
+        request.table_id.as_str(),
+        "--records",
+        records.as_str(),
+        "--yes",
+        "-f",
+        "json",
+    ];
+    let value = state.dws.run_json(&args).await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "RECORD_UPDATE_FAILED",
+            error.to_string(),
+            true,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct RecordDeleteRequest {
+    base_id: String,
+    table_id: String,
+    record_ids: Vec<String>,
+}
+
+async fn tool_delete_record(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<RecordDeleteRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    if request.record_ids.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "RECORD_IDS_EMPTY",
+            "请提供要删除的记录 ID",
+            false,
+        ));
+    }
+    let ids = request.record_ids.join(",");
+    let args = vec![
+        "aitable",
+        "record",
+        "delete",
+        "--base-id",
+        request.base_id.as_str(),
+        "--table-id",
+        request.table_id.as_str(),
+        "--record-ids",
+        ids.as_str(),
+        "--yes",
+        "-f",
+        "json",
+    ];
+    let value = state.dws.run_json(&args).await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "RECORD_DELETE_FAILED",
+            error.to_string(),
+            true,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -3062,6 +3307,22 @@ fn app(state: AppState) -> Router {
         .route(
             "/api/v1/tools/aitable/record",
             axum::routing::post(tool_create_record),
+        )
+        .route(
+            "/api/v1/tools/doc/update",
+            axum::routing::post(tool_update_doc),
+        )
+        .route(
+            "/api/v1/tools/drive/download",
+            axum::routing::post(tool_download_drive),
+        )
+        .route(
+            "/api/v1/tools/aitable/record/update",
+            axum::routing::post(tool_update_record),
+        )
+        .route(
+            "/api/v1/tools/aitable/record/delete",
+            axum::routing::post(tool_delete_record),
         )
         .route(
             "/api/v1/maintenance/cleanup-noise",

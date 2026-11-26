@@ -45,6 +45,17 @@ export function Tools({ api }: { api: TwinApi }) {
   const [tableId, setTableId] = useState('');
   const [recordJson, setRecordJson] = useState('[]');
   const [recordWriting, setRecordWriting] = useState(false);
+  const [updateNode, setUpdateNode] = useState('');
+  const [updateContent, setUpdateContent] = useState('');
+  const [updateMode, setUpdateMode] = useState<'append' | 'overwrite'>('append');
+  const [updatingDoc, setUpdatingDoc] = useState(false);
+  const [downloadNode, setDownloadNode] = useState('');
+  const [downloadName, setDownloadName] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [downloadedFile, setDownloadedFile] = useState('');
+  const [recordUpdateJson, setRecordUpdateJson] = useState('[]');
+  const [recordDeleteIds, setRecordDeleteIds] = useState('');
+  const [recordOpsBusy, setRecordOpsBusy] = useState(false);
 
   async function readDoc() {
     if (!docNode.trim() || docLoading) return;
@@ -73,6 +84,65 @@ export function Tools({ api }: { api: TwinApi }) {
     }
   }
 
+  async function updateDoc() {
+    if (!updateNode.trim() || updatingDoc) return;
+    setUpdatingDoc(true);
+    try {
+      await api.toolUpdateDoc({ node: updateNode.trim(), content: updateContent, mode: updateMode });
+      toast(updateMode === 'overwrite' ? '文档已覆盖更新。' : '内容已追加到文档。');
+      setUpdateContent('');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '更新文档失败');
+    } finally {
+      setUpdatingDoc(false);
+    }
+  }
+
+  async function downloadDrive() {
+    if (!downloadNode.trim() || !downloadName.trim() || downloading) return;
+    setDownloading(true);
+    try {
+      await api.toolDownloadDrive({ node: downloadNode.trim(), filename: downloadName.trim() });
+      setDownloadedFile(downloadName.trim());
+      toast('文件已下载到本地缓存。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '下载失败');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  async function updateRecord() {
+    if (!baseId.trim() || !tableId.trim() || recordOpsBusy) return;
+    setRecordOpsBusy(true);
+    try {
+      const records = JSON.parse(recordUpdateJson);
+      await api.toolUpdateRecord({ base_id: baseId.trim(), table_id: tableId.trim(), records });
+      toast('记录已更新。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '更新记录失败');
+    } finally {
+      setRecordOpsBusy(false);
+    }
+  }
+
+  async function deleteRecord() {
+    if (!baseId.trim() || !tableId.trim() || !recordDeleteIds.trim() || recordOpsBusy) return;
+    setRecordOpsBusy(true);
+    try {
+      const ids = recordDeleteIds
+        .split(/[,，]/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      await api.toolDeleteRecord({ base_id: baseId.trim(), table_id: tableId.trim(), record_ids: ids });
+      toast('记录已删除。');
+      setRecordDeleteIds('');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '删除记录失败');
+    } finally {
+      setRecordOpsBusy(false);
+    }
+  }
   async function createDoc() {
     if (!docName.trim() || docCreating) return;
     setDocCreating(true);
@@ -170,6 +240,18 @@ export function Tools({ api }: { api: TwinApi }) {
             {docCreating ? '创建中…' : '创建文档'}
           </button>
         </div>
+        <div className="tool-write">
+          <div className="rail-section-title">更新文档</div>
+          <input className="field-input" value={updateNode} onChange={(event) => setUpdateNode(event.target.value)} placeholder="文档链接或 ID" />
+          <textarea className="field-area" rows={4} value={updateContent} onChange={(event) => setUpdateContent(event.target.value)} placeholder="要写入的 Markdown 内容" />
+          <select className="field-select" value={updateMode} onChange={(event) => setUpdateMode(event.target.value as 'append' | 'overwrite')}>
+            <option value="append">追加到末尾</option>
+            <option value="overwrite">覆盖全文（破坏性）</option>
+          </select>
+          <button className="button primary" type="button" onClick={updateDoc} disabled={updatingDoc || !updateNode.trim()}>
+            {updatingDoc ? '更新中…' : updateMode === 'overwrite' ? '覆盖更新' : '追加内容'}
+          </button>
+        </div>
       </section>
 
       <section className="panel">
@@ -199,6 +281,19 @@ export function Tools({ api }: { api: TwinApi }) {
           <button className="button primary" type="button" onClick={uploadDrive} disabled={uploading || !uploadPath.trim()}>
             {uploading ? '上传中…' : '上传到钉盘'}
           </button>
+        </div>
+        <div className="tool-write">
+          <div className="rail-section-title">下载文件</div>
+          <input className="field-input" value={downloadNode} onChange={(event) => setDownloadNode(event.target.value)} placeholder="文件 ID（dentryUuid）" />
+          <input className="field-input" value={downloadName} onChange={(event) => setDownloadName(event.target.value)} placeholder="保存文件名，例如 report.pdf" />
+          <button className="button primary" type="button" onClick={downloadDrive} disabled={downloading || !downloadNode.trim() || !downloadName.trim()}>
+            {downloading ? '下载中…' : '下载到本地'}
+          </button>
+          {downloadedFile ? (
+            <a className="button small" href={api.mediaUrl(downloadedFile)} target="_blank" rel="noreferrer">
+              打开 {downloadedFile}
+            </a>
+          ) : null}
         </div>
       </section>
 
@@ -239,6 +334,20 @@ export function Tools({ api }: { api: TwinApi }) {
           <textarea className="field-area" rows={4} value={recordJson} onChange={(event) => setRecordJson(event.target.value)} placeholder='[{"cells":{"字段名":"值"}}]' />
           <button className="button primary" type="button" onClick={createRecord} disabled={recordWriting || !baseId.trim() || !tableId.trim()}>
             {recordWriting ? '写入中…' : '写入记录'}
+          </button>
+        </div>
+        <div className="tool-write">
+          <div className="rail-section-title">更新记录</div>
+          <textarea className="field-area" rows={4} value={recordUpdateJson} onChange={(event) => setRecordUpdateJson(event.target.value)} placeholder='[{"recordId":"recXXX","cells":{"字段名":"新值"}}]' />
+          <button className="button primary" type="button" onClick={updateRecord} disabled={recordOpsBusy || !baseId.trim() || !tableId.trim()}>
+            {recordOpsBusy ? '处理中…' : '更新记录'}
+          </button>
+        </div>
+        <div className="tool-write">
+          <div className="rail-section-title">删除记录</div>
+          <input className="field-input" value={recordDeleteIds} onChange={(event) => setRecordDeleteIds(event.target.value)} placeholder="记录 ID，逗号分隔" />
+          <button className="button ghost" type="button" onClick={deleteRecord} disabled={recordOpsBusy || !baseId.trim() || !tableId.trim() || !recordDeleteIds.trim()}>
+            删除记录
           </button>
         </div>
       </section>

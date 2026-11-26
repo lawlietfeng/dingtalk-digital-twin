@@ -2071,8 +2071,20 @@ fn build_draft_prompt(
         .filter(|value| !value.is_empty())
         .unwrap_or("（暂无会话备注）");
 
+    let trigger_message = task
+        .metadata
+        .get("last_message")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
     let group_rule = if is_group {
-        format!("当前是群聊，回复会发回原群。回复对象是 {target}，不要误称其他群成员。\n")
+        format!(
+            "当前是群聊，回复会发回原群。回复对象是 {target}，不要误称其他群成员。\n\
+触发消息：{trigger_message}\n\
+只针对触发消息回复；不要主动欢迎、称呼或评价聊天记录中出现的其他成员。\n"
+        )
+    } else if !trigger_message.is_empty() {
+        format!("触发消息：{trigger_message}\n只针对这条消息回复。\n")
     } else {
         String::new()
     };
@@ -2137,6 +2149,17 @@ async fn generate_draft_for_task(state: &AppState, task_id: &str) -> Result<Draf
         80
     } else {
         50
+    };
+    let is_group = task
+        .metadata
+        .get("conversation_type")
+        .and_then(Value::as_str)
+        == Some("group");
+    // 群聊历史噪音多，只保留最近 30 条，突出当前触发消息。
+    let history_limit = if is_group {
+        history_limit.min(30)
+    } else {
+        history_limit
     };
     let history = state
         .dws
@@ -4280,7 +4303,11 @@ mod tests {
             "kira",
             "owner",
         );
-        task.metadata = json!({ "conversation_type": "group", "sender": "kira" });
+        task.metadata = json!({
+            "conversation_type": "group",
+            "sender": "kira",
+            "last_message": "@我 说说话"
+        });
         let messages = vec![
             json!({ "sender": "路人甲", "text": "随便说说" }),
             json!({ "sender": "kira", "text": "@我 说说话" }),
@@ -4289,6 +4316,8 @@ mod tests {
             build_draft_prompt(&task, &messages, "我", &GlobalPersona::default(), None);
         assert_eq!(target, "kira");
         assert!(system.contains("当前是群聊"));
+        assert!(system.contains("触发消息：@我 说说话"));
+        assert!(system.contains("不要主动欢迎"));
     }
 
     #[test]

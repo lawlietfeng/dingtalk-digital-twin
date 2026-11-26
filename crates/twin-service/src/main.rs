@@ -712,6 +712,18 @@ fn extract_media_id(content: &str) -> Option<String> {
     }
 }
 
+fn write_outbox_file(
+    root: &std::path::Path,
+    prefix: &str,
+    extension: &str,
+    content: &str,
+) -> Result<String, String> {
+    let dir = root.join("work").join("outbox");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let name = format!("{prefix}-{}.{extension}", uuid::Uuid::new_v4());
+    std::fs::write(dir.join(&name), content).map_err(|error| error.to_string())?;
+    Ok(format!("work/outbox/{name}"))
+}
 fn media_dir_path(state: &AppState) -> std::path::PathBuf {
     let configured = state.settings.get().media_dir;
     let path = std::path::PathBuf::from(&configured);
@@ -2836,13 +2848,30 @@ async fn tool_create_doc(
             false,
         ));
     }
+    let root = std::env::current_dir().map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WORKDIR_UNAVAILABLE",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let content_file =
+        write_outbox_file(&root, "doc", "md", &request.content).map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "OUTBOX_WRITE_FAILED",
+                error,
+                false,
+            )
+        })?;
     let mut args = vec![
         "doc",
         "create",
         "--name",
         request.name.as_str(),
-        "--content",
-        request.content.as_str(),
+        "--content-file",
+        content_file.as_str(),
         "--yes",
         "-f",
         "json",
@@ -2851,14 +2880,18 @@ async fn tool_create_doc(
         args.push("--folder");
         args.push(folder);
     }
-    let value = state.dws.run_json(&args).await.map_err(|error| {
-        ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "DOC_CREATE_FAILED",
-            error.to_string(),
-            true,
-        )
-    })?;
+    let value = state
+        .dws
+        .run_json_in_dir(&args, &root)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "DOC_CREATE_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
     Ok(Json(ApiResponse {
         ok: true,
         data: value,
@@ -2986,6 +3019,22 @@ async fn tool_create_record(
             false,
         )
     })?;
+    let root = std::env::current_dir().map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WORKDIR_UNAVAILABLE",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let records_file = write_outbox_file(&root, "records", "json", &records).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "OUTBOX_WRITE_FAILED",
+            error,
+            false,
+        )
+    })?;
     let args = vec![
         "aitable",
         "record",
@@ -2994,20 +3043,24 @@ async fn tool_create_record(
         request.base_id.as_str(),
         "--table-id",
         request.table_id.as_str(),
-        "--records",
-        records.as_str(),
+        "--records-file",
+        records_file.as_str(),
         "--yes",
         "-f",
         "json",
     ];
-    let value = state.dws.run_json(&args).await.map_err(|error| {
-        ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "RECORD_CREATE_FAILED",
-            error.to_string(),
-            true,
-        )
-    })?;
+    let value = state
+        .dws
+        .run_json_in_dir(&args, &root)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "RECORD_CREATE_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
     Ok(Json(ApiResponse {
         ok: true,
         data: value,
@@ -3046,27 +3099,48 @@ async fn tool_update_doc(
             ));
         }
     };
+    let root = std::env::current_dir().map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WORKDIR_UNAVAILABLE",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let content_file =
+        write_outbox_file(&root, "doc", "md", &request.content).map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "OUTBOX_WRITE_FAILED",
+                error,
+                false,
+            )
+        })?;
     let args = vec![
         "doc",
         "update",
         "--node",
         request.node.as_str(),
-        "--content",
-        request.content.as_str(),
+        "--content-file",
+        content_file.as_str(),
         "--mode",
         mode,
         "--yes",
         "-f",
         "json",
     ];
-    let value = state.dws.run_json(&args).await.map_err(|error| {
-        ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "DOC_UPDATE_FAILED",
-            error.to_string(),
-            true,
-        )
-    })?;
+    let value = state
+        .dws
+        .run_json_in_dir(&args, &root)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "DOC_UPDATE_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
     Ok(Json(ApiResponse {
         ok: true,
         data: value,
@@ -3173,6 +3247,22 @@ async fn tool_update_record(
             false,
         )
     })?;
+    let root = std::env::current_dir().map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "WORKDIR_UNAVAILABLE",
+            error.to_string(),
+            false,
+        )
+    })?;
+    let records_file = write_outbox_file(&root, "records", "json", &records).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "OUTBOX_WRITE_FAILED",
+            error,
+            false,
+        )
+    })?;
     let args = vec![
         "aitable",
         "record",
@@ -3181,20 +3271,24 @@ async fn tool_update_record(
         request.base_id.as_str(),
         "--table-id",
         request.table_id.as_str(),
-        "--records",
-        records.as_str(),
+        "--records-file",
+        records_file.as_str(),
         "--yes",
         "-f",
         "json",
     ];
-    let value = state.dws.run_json(&args).await.map_err(|error| {
-        ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "RECORD_UPDATE_FAILED",
-            error.to_string(),
-            true,
-        )
-    })?;
+    let value = state
+        .dws
+        .run_json_in_dir(&args, &root)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "RECORD_UPDATE_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
     Ok(Json(ApiResponse {
         ok: true,
         data: value,

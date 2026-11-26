@@ -9,6 +9,7 @@ import type {
   GlobalPersona,
   Observation,
   PersonaBundle,
+  RiskRule,
   Settings,
   MemoryGraph,
   MemoryImportResult,
@@ -121,6 +122,31 @@ export class TwinApi {
       `/api/v1/persona/conversation?conversation_id=${encodeURIComponent(conversationId)}`,
       { method: 'PUT', body: JSON.stringify(profile) },
     );
+  }
+  toolDoc(node: string): Promise<unknown> {
+    return this.request<unknown>(`/api/v1/tools/doc?node=${encodeURIComponent(node)}`);
+  }
+
+  toolDrive(limit = 20): Promise<unknown> {
+    return this.request<unknown>(`/api/v1/tools/drive?limit=${limit}`);
+  }
+
+  toolAitableBases(): Promise<unknown> {
+    return this.request<unknown>('/api/v1/tools/aitable/bases');
+  }
+  riskRules(): Promise<RiskRule[]> {
+    return this.request<RiskRule[]>('/api/v1/risk/rules');
+  }
+
+  saveRiskRules(rules: RiskRule[]): Promise<RiskRule[]> {
+    return this.request<RiskRule[]>('/api/v1/risk/rules', {
+      method: 'PUT',
+      body: JSON.stringify(rules),
+    });
+  }
+
+  analyzeRisk(): Promise<{ suggestions: string }> {
+    return this.request<{ suggestions: string }>('/api/v1/risk/analyze', { method: 'POST' });
   }
   backup(): Promise<unknown> {
     return this.request<unknown>('/api/v1/backup');

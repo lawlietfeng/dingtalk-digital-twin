@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { TwinData } from '../hooks/useTwin';
 import type { TwinApi } from '../lib/api';
-import type { Connection, Settings } from '../lib/types';
+import type { Connection, RiskRule, Settings } from '../lib/types';
 import { TASK_STATE_LABEL } from '../lib/types';
 import { useToast } from '../hooks/toastContext';
 
@@ -33,6 +35,10 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
   const [draft, setDraft] = useState<Settings | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [autostart, setAutostart] = useState<boolean | null>(null);
+  const [riskRules, setRiskRules] = useState<RiskRule[]>([]);
+  const [riskSuggestions, setRiskSuggestions] = useState('');
+  const [riskSaving, setRiskSaving] = useState(false);
+  const [riskAnalyzing, setRiskAnalyzing] = useState(false);
 
   useEffect(() => {
     if (!draft && data.status?.settings) setDraft(data.status.settings);
@@ -44,6 +50,51 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
       .then(setAutostart)
       .catch(() => setAutostart(null));
   }, []);
+  useEffect(() => {
+    void api
+      .riskRules()
+      .then(setRiskRules)
+      .catch(() => {});
+  }, [api]);
+
+  async function saveRiskRules() {
+    setRiskSaving(true);
+    try {
+      const saved = await api.saveRiskRules(riskRules);
+      setRiskRules(saved);
+      toast('风险规则已保存。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '保存风险规则失败');
+    } finally {
+      setRiskSaving(false);
+    }
+  }
+
+  async function runRiskAnalysis() {
+    setRiskAnalyzing(true);
+    try {
+      const result = await api.analyzeRisk();
+      setRiskSuggestions(result.suggestions);
+      toast('风险体检完成。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '风险体检失败');
+    } finally {
+      setRiskAnalyzing(false);
+    }
+  }
+
+  function addRiskRule() {
+    setRiskRules([
+      ...riskRules,
+      {
+        id: `risk.custom_${Date.now()}`,
+        keywords: [],
+        level: 'l2',
+        action: 'require_owner_confirmation',
+        reason: '',
+      },
+    ]);
+  }
   async function saveSettings() {
     if (!draft) return;
     setSavingSettings(true);
@@ -269,6 +320,112 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
                 onChange={(event) => setDraft({ ...draft, media_dir: event.target.value })}
               />
             </label>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="panel stagger-in settings-panel">
+        <div className="panel-header">
+          <div>
+            <h2>风险规则</h2>
+          </div>
+          <div className="detail-actions" style={{ marginTop: 0 }}>
+            <button className="button small" type="button" onClick={runRiskAnalysis} disabled={riskAnalyzing}>
+              {riskAnalyzing ? '分析中…' : 'AI 体检'}
+            </button>
+            <button className="button small primary" type="button" onClick={saveRiskRules} disabled={riskSaving}>
+              {riskSaving ? '保存中…' : '保存'}
+            </button>
+          </div>
+        </div>
+        <div className="risk-rules">
+          {riskRules.map((rule, index) => (
+            <div className="risk-rule" key={`${rule.id}-${index}`}>
+              <input
+                className="field-input"
+                value={rule.id}
+                placeholder="规则 ID"
+                onChange={(event) => {
+                  const next = [...riskRules];
+                  next[index] = { ...rule, id: event.target.value };
+                  setRiskRules(next);
+                }}
+              />
+              <input
+                className="field-input"
+                value={rule.keywords.join(',')}
+                placeholder="触发词，逗号分隔"
+                onChange={(event) => {
+                  const next = [...riskRules];
+                  next[index] = {
+                    ...rule,
+                    keywords: event.target.value
+                      .split(/[,，]/)
+                      .map((item) => item.trim())
+                      .filter(Boolean),
+                  };
+                  setRiskRules(next);
+                }}
+              />
+              <select
+                className="field-select"
+                value={rule.level}
+                onChange={(event) => {
+                  const next = [...riskRules];
+                  next[index] = { ...rule, level: event.target.value as RiskRule['level'] };
+                  setRiskRules(next);
+                }}
+              >
+                {['l0', 'l1', 'l2', 'l3', 'l4'].map((level) => (
+                  <option key={level} value={level}>
+                    {level.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="field-select"
+                value={rule.action}
+                onChange={(event) => {
+                  const next = [...riskRules];
+                  next[index] = { ...rule, action: event.target.value };
+                  setRiskRules(next);
+                }}
+              >
+                <option value="allow">允许</option>
+                <option value="draft_only">只出草稿</option>
+                <option value="require_owner_confirmation">需要确认</option>
+                <option value="transfer_to_owner">转主人</option>
+                <option value="block">禁止</option>
+                <option value="require_reauth">重新验证</option>
+              </select>
+              <input
+                className="field-input"
+                value={rule.reason}
+                placeholder="原因"
+                onChange={(event) => {
+                  const next = [...riskRules];
+                  next[index] = { ...rule, reason: event.target.value };
+                  setRiskRules(next);
+                }}
+              />
+              <button
+                className="button small ghost"
+                type="button"
+                onClick={() => setRiskRules(riskRules.filter((_, itemIndex) => itemIndex !== index))}
+              >
+                删除
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="detail-actions">
+          <button className="button small" type="button" onClick={addRiskRule}>
+            新增规则
+          </button>
+        </div>
+        {riskSuggestions ? (
+          <div className="risk-suggestions markdown-body">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{riskSuggestions}</ReactMarkdown>
           </div>
         ) : null}
       </section>

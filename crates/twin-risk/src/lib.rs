@@ -27,13 +27,13 @@ pub struct RiskDecision {
     pub reasons: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
-struct RiskRule {
-    id: &'static str,
-    keywords: &'static [&'static str],
-    level: RiskLevel,
-    action: RiskAction,
-    reason: &'static str,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RiskRule {
+    pub id: String,
+    pub keywords: Vec<String>,
+    pub level: RiskLevel,
+    pub action: RiskAction,
+    pub reason: String,
 }
 
 fn action_rank(action: &RiskAction) -> u8 {
@@ -58,17 +58,17 @@ fn level_rank(level: &RiskLevel) -> u8 {
 }
 
 fn default_rules() -> Vec<RiskRule> {
-    vec![
-        RiskRule {
-            id: "risk.identity_question",
-            keywords: &["你是不是ai", "是机器人吗", "本人吗", "ai吗", "你是ai"],
-            level: RiskLevel::L3,
-            action: RiskAction::TransferToOwner,
-            reason: "对方在质疑身份，必须由主人接管",
-        },
-        RiskRule {
-            id: "risk.commitment",
-            keywords: &[
+    let rules = [
+        (
+            "risk.identity_question",
+            vec!["你是不是ai", "是机器人吗", "本人吗", "ai吗", "你是ai"],
+            RiskLevel::L3,
+            RiskAction::TransferToOwner,
+            "对方在质疑身份，必须由主人接管",
+        ),
+        (
+            "risk.commitment",
+            vec![
                 "保证",
                 "承诺",
                 "一定完成",
@@ -76,27 +76,39 @@ fn default_rules() -> Vec<RiskRule> {
                 "交付时间",
                 "本周五上线",
             ],
-            level: RiskLevel::L2,
-            action: RiskAction::RequireOwnerConfirmation,
-            reason: "涉及交付或时间承诺",
-        },
-        RiskRule {
-            id: "risk.commercial",
-            keywords: &["价格", "报价", "合同", "付款", "折扣", "费用"],
-            level: RiskLevel::L2,
-            action: RiskAction::RequireOwnerConfirmation,
-            reason: "涉及商业条款或资金",
-        },
-        RiskRule {
-            id: "risk.sensitive_info",
-            keywords: &["密码", "密钥", "身份证", "银行卡", "工资", "人事", "法务"],
-            level: RiskLevel::L3,
-            action: RiskAction::TransferToOwner,
-            reason: "涉及敏感信息",
-        },
-    ]
+            RiskLevel::L2,
+            RiskAction::RequireOwnerConfirmation,
+            "涉及交付或时间承诺",
+        ),
+        (
+            "risk.commercial",
+            vec!["价格", "报价", "合同", "付款", "折扣", "费用"],
+            RiskLevel::L2,
+            RiskAction::RequireOwnerConfirmation,
+            "涉及商业条款或资金",
+        ),
+        (
+            "risk.sensitive_info",
+            vec!["密码", "密钥", "身份证", "银行卡", "工资", "人事", "法务"],
+            RiskLevel::L3,
+            RiskAction::TransferToOwner,
+            "涉及敏感信息",
+        ),
+    ];
+    rules
+        .into_iter()
+        .map(|(id, keywords, level, action, reason)| RiskRule {
+            id: id.to_string(),
+            keywords: keywords
+                .into_iter()
+                .map(|value| value.to_string())
+                .collect(),
+            level,
+            action,
+            reason: reason.to_string(),
+        })
+        .collect()
 }
-
 #[derive(Debug, Clone, Default)]
 pub struct RiskEngine {
     rules: Vec<RiskRule>,
@@ -109,23 +121,32 @@ impl RiskEngine {
         }
     }
 
+    pub fn with_rules(rules: Vec<RiskRule>) -> Self {
+        Self { rules }
+    }
+
+    pub fn rules(&self) -> Vec<RiskRule> {
+        self.rules.clone()
+    }
+
     pub fn evaluate(&self, request: &RiskRequest) -> RiskDecision {
         let content = request.content.to_lowercase();
-        let mut hits: Vec<&RiskRule> = self
+        let mut hits: Vec<RiskRule> = self
             .rules
             .iter()
             .filter(|rule| {
                 rule.keywords
                     .iter()
-                    .any(|keyword| content.contains(keyword))
+                    .any(|keyword| content.contains(keyword.as_str()))
             })
+            .cloned()
             .collect();
 
         if request.action_type == "host_command" {
-            hits.push(&HOST_RULE);
+            hits.push(host_rule());
         }
         if request.action_type == "send_external" {
-            hits.push(&EXTERNAL_RULE);
+            hits.push(external_rule());
         }
 
         if hits.is_empty() {
@@ -142,28 +163,31 @@ impl RiskEngine {
         RiskDecision {
             level: strongest.level.clone(),
             action: strongest.action.clone(),
-            rule_ids: hits.iter().map(|rule| rule.id.to_string()).collect(),
-            reasons: hits.iter().map(|rule| rule.reason.to_string()).collect(),
+            rule_ids: hits.iter().map(|rule| rule.id.clone()).collect(),
+            reasons: hits.iter().map(|rule| rule.reason.clone()).collect(),
         }
     }
 }
 
-static HOST_RULE: RiskRule = RiskRule {
-    id: "risk.host_operation",
-    keywords: &[],
-    level: RiskLevel::L3,
-    action: RiskAction::TransferToOwner,
-    reason: "涉及宿主命令或系统操作",
-};
+fn host_rule() -> RiskRule {
+    RiskRule {
+        id: "risk.host_operation".to_string(),
+        keywords: vec![],
+        level: RiskLevel::L3,
+        action: RiskAction::TransferToOwner,
+        reason: "涉及宿主命令或系统操作".to_string(),
+    }
+}
 
-static EXTERNAL_RULE: RiskRule = RiskRule {
-    id: "risk.external_send",
-    keywords: &[],
-    level: RiskLevel::L2,
-    action: RiskAction::RequireOwnerConfirmation,
-    reason: "涉及对外发送",
-};
-
+fn external_rule() -> RiskRule {
+    RiskRule {
+        id: "risk.external_send".to_string(),
+        keywords: vec![],
+        level: RiskLevel::L2,
+        action: RiskAction::RequireOwnerConfirmation,
+        reason: "涉及对外发送".to_string(),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

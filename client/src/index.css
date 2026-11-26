@@ -942,3 +942,98 @@
   border: 1px solid var(--line);
   border-radius: 14px;
 }
+/* 工具页 */
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.tool-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-input-row .field-input {
+  flex: 1;
+}
+
+.tool-result {
+  margin-top: 14px;
+  max-height: 420px;
+  overflow: auto;
+}
+
+.tool-list {
+  display: grid;
+  gap: 6px;
+}
+
+.tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-faint);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.tool-row:hover {
+  border-color: rgba(95, 156, 188, 0.3);
+}
+
+.tool-row-name {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-row-meta {
+  flex: 0 0 auto;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.json-view {
+  margin-top: 14px;
+  max-height: 360px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-faint);
+  overflow: auto;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+}
+/* 风险规则 */
+.risk-rules {
+  display: grid;
+  gap: 8px;
+}
+
+.risk-rule {
+  display: grid;
+  grid-template-columns: 1.1fr 1.5fr 0.55fr 0.95fr 1.5fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.risk-suggestions {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-faint);
+}
+
+@media (max-width: 1100px) {
+  .risk-rule {
+    grid-template-columns: 1fr 1fr;
+  }
+}

@@ -134,6 +134,13 @@ export interface SendMessageResult {
   raw: unknown;
 }
 
+export interface RiskRule {
+  id: string;
+  keywords: string[];
+  level: RiskLevel;
+  action: string;
+  reason: string;
+}
 export interface GlobalPersona {
   name: string;
   tone: string;

@@ -2,6 +2,7 @@ mod model;
 mod noise;
 mod observations;
 mod persona;
+mod risk_store;
 mod settings;
 
 use axum::{
@@ -13,6 +14,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use clap::Parser;
+use risk_store::RiskRuleStore;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
@@ -27,7 +29,7 @@ use twin_dws::DwsClient;
 use twin_events::{EventBus, EventEnvelope};
 use twin_gateway::{DingTalkGateway, SendMessageRequest};
 use twin_memory::{Edge, EdgeStatus, GrafeoMemoryStore, MemoryStore, Node, NodeKind};
-use twin_risk::{RiskEngine, RiskRequest};
+use twin_risk::{RiskRequest, RiskRule};
 use twin_tasks::{FileTaskStore, ProposalDraft, TaskStore, TaskStoreError};
 
 use model::{ModelConfig, ModelConfigStore};
@@ -73,7 +75,7 @@ struct AppState {
     observations: Arc<ObservationStore>,
     persona: Arc<PersonaStore>,
     tasks: Arc<FileTaskStore>,
-    risk: Arc<RiskEngine>,
+    risk: Arc<RiskRuleStore>,
     workspace_root: PathBuf,
     events: EventBus,
     dws: DwsClient,
@@ -2552,6 +2554,208 @@ async fn cleanup_noise(
         request_id: request_id(),
     }))
 }
+#[derive(Debug, serde::Deserialize)]
+struct DocQuery {
+    node: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct DriveQuery {
+    limit: Option<usize>,
+    folder: Option<String>,
+}
+
+async fn tool_read_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<DocQuery>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let value = state
+        .dws
+        .run_json(&["doc", "read", "--node", &query.node, "-f", "json"])
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "DOC_READ_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
+
+async fn tool_list_drive(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<DriveQuery>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let limit = query.limit.unwrap_or(20).clamp(1, 50).to_string();
+    let mut args = vec!["drive", "+list", "--limit", limit.as_str(), "-f", "json"];
+    if let Some(folder) = query.folder.as_deref() {
+        args.push("--folder");
+        args.push(folder);
+    }
+    let value = state.dws.run_json(&args).await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "DRIVE_LIST_FAILED",
+            error.to_string(),
+            true,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
+
+async fn tool_list_bases(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let value = state
+        .dws
+        .run_json(&["aitable", "base", "list", "--limit", "10", "-f", "json"])
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "AITABLE_LIST_FAILED",
+                error.to_string(),
+                true,
+            )
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: value,
+        request_id: request_id(),
+    }))
+}
+async fn get_risk_rules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Vec<RiskRule>> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: state.risk.rules(),
+        request_id: request_id(),
+    }))
+}
+
+async fn update_risk_rules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(rules): Json<Vec<RiskRule>>,
+) -> ApiResult<Vec<RiskRule>> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let saved = state.risk.set(rules).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "RISK_RULES_SAVE_FAILED",
+            error,
+            false,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: saved,
+        request_id: request_id(),
+    }))
+}
+
+async fn analyze_risk(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let config = state.model.get();
+    if !config.is_configured() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "MODEL_NOT_CONFIGURED",
+            "请先配置模型",
+            false,
+        ));
+    }
+    let rules = state.risk.rules();
+    let recent = state
+        .tasks
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .take(20)
+        .map(|task| format!("[{}] {}：{}", task.state as u8, task.title, task.objective))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let system = "你是个人数字分身的风险规则顾问。根据用户最近的任务内容，找出可能被漏掉的风险（承诺、价格、合同、隐私、身份质疑、对外发布等）。输出 0-5 条简洁建议，每条一行，说明触发词和建议动作。不要输出与风险无关的内容。";
+    let user = format!(
+        "当前规则：\n{}\n\n最近任务：\n{}\n\n请给出建议。",
+        serde_json::to_string_pretty(&rules).unwrap_or_default(),
+        recent
+    );
+    let suggestions = model::complete(&config, system, &user)
+        .await
+        .map_err(|error| {
+            ApiError::new(StatusCode::BAD_GATEWAY, "RISK_ANALYZE_FAILED", error, true)
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "suggestions": suggestions }),
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -2581,6 +2785,14 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/settings", get(get_settings).put(update_settings))
         .route("/api/v1/media/{file}", get(media_file))
         .route("/api/v1/backup", get(backup_data))
+        .route(
+            "/api/v1/risk/rules",
+            get(get_risk_rules).put(update_risk_rules),
+        )
+        .route("/api/v1/risk/analyze", axum::routing::post(analyze_risk))
+        .route("/api/v1/tools/doc", get(tool_read_doc))
+        .route("/api/v1/tools/drive", get(tool_list_drive))
+        .route("/api/v1/tools/aitable/bases", get(tool_list_bases))
         .route(
             "/api/v1/maintenance/cleanup-noise",
             axum::routing::post(cleanup_noise),
@@ -2693,7 +2905,7 @@ async fn main() -> anyhow::Result<()> {
             FileTaskStore::open(args.data_dir.join("tasks.json"))
                 .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,
         ),
-        risk: Arc::new(RiskEngine::new()),
+        risk: Arc::new(RiskRuleStore::open(args.data_dir.join("risk_rules.json"))),
         workspace_root: args.workspace_root,
         events: EventBus::default(),
         dws,

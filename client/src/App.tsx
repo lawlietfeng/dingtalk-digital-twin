@@ -14,6 +14,7 @@ import { Connect } from './pages/Connect';
 import { Dashboard } from './pages/Dashboard';
 import { Memory } from './pages/Memory';
 import { Tasks } from './pages/Tasks';
+import { Tools } from './pages/Tools';
 
 const CONNECTION_KEY = 'lawliet-connection';
 
@@ -206,6 +207,7 @@ function Root() {
         ) : null}
         {page === 'memory' && api ? <Memory data={data} api={api} theme={theme} onRefresh={refresh} /> : null}
         {page === 'agents' && api ? <Agents data={data} api={api} /> : null}
+        {page === 'tools' && api ? <Tools api={api} /> : null}
         {page === 'audit' && api ? (
           <Audit
             data={data}

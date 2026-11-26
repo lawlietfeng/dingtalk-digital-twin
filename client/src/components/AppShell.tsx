@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { AgentIcon, AuditIcon, DashboardIcon, MemoryIcon, MoonIcon, SunIcon, TasksIcon } from './Icons';
+import { AgentIcon, AuditIcon, DashboardIcon, MemoryIcon, MoonIcon, SunIcon, TasksIcon, ToolsIcon } from './Icons';
 
-export type PageKey = 'dashboard' | 'tasks' | 'memory' | 'agents' | 'audit';
+export type PageKey = 'dashboard' | 'tasks' | 'memory' | 'agents' | 'audit' | 'tools';
 
 const PAGE_META: Record<PageKey, { eyebrow: string; title: string }> = {
   dashboard: { eyebrow: '今日概览', title: '状态首页' },
@@ -9,6 +9,7 @@ const PAGE_META: Record<PageKey, { eyebrow: string; title: string }> = {
   memory: { eyebrow: '长期记忆', title: '记忆与关系' },
   agents: { eyebrow: '执行层', title: 'Agent 与权限' },
   audit: { eyebrow: '可追溯性', title: '审计与设置' },
+  tools: { eyebrow: '工具与数据', title: '工具' },
 };
 
 const NAV: Array<{ key: PageKey; label: string; icon: ReactNode }> = [
@@ -17,6 +18,7 @@ const NAV: Array<{ key: PageKey; label: string; icon: ReactNode }> = [
   { key: 'memory', label: '记忆与关系', icon: <MemoryIcon /> },
   { key: 'agents', label: 'Agent 与权限', icon: <AgentIcon /> },
   { key: 'audit', label: '审计与设置', icon: <AuditIcon /> },
+  { key: 'tools', label: '工具', icon: <ToolsIcon /> },
 ];
 
 interface AppShellProps {

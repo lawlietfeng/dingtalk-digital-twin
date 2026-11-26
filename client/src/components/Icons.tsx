@@ -78,6 +78,13 @@ export function MoonIcon() {
   );
 }
 
+export function ToolsIcon({ className }: IconProps) {
+  return (
+    <svg {...base} className={className ?? base.className}>
+      <path d="M14.6 6.4a3.6 3.6 0 0 0-4.9 4.3l-5.4 5.4V20h3.9l5.4-5.4a3.6 3.6 0 0 0 4.3-4.9l-2.2 2.2-2.5-.6-.6-2.5 2-2.4Z" />
+    </svg>
+  );
+}
 export function CheckIcon() {
   return (
     <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

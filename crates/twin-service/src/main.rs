@@ -1,6 +1,7 @@
 mod model;
 mod noise;
 mod observations;
+mod persona;
 mod settings;
 
 use axum::{
@@ -31,6 +32,7 @@ use twin_tasks::{FileTaskStore, ProposalDraft, TaskStore, TaskStoreError};
 
 use model::{ModelConfig, ModelConfigStore};
 use observations::{Observation, ObservationStore};
+use persona::{ConversationProfile, GlobalPersona, PersonaStore};
 use settings::{Settings, SettingsStore};
 
 #[derive(Debug, Parser)]
@@ -69,6 +71,7 @@ struct AppState {
     draft_semaphore: Arc<tokio::sync::Semaphore>,
     settings: Arc<SettingsStore>,
     observations: Arc<ObservationStore>,
+    persona: Arc<PersonaStore>,
     tasks: Arc<FileTaskStore>,
     risk: Arc<RiskEngine>,
     workspace_root: PathBuf,
@@ -1736,6 +1739,8 @@ fn build_draft_prompt(
     task: &Task,
     messages: &[Value],
     my_name: &str,
+    persona: &GlobalPersona,
+    profile: Option<&ConversationProfile>,
 ) -> (String, String, usize, String) {
     let mut ordered: Vec<&Value> = messages.iter().collect();
     ordered.reverse();
@@ -1780,8 +1785,50 @@ fn build_draft_prompt(
             .join("\n")
     };
 
+    let global_tone = if persona.tone.trim().is_empty() {
+        "自然、简洁，先给结论再补一句背景"
+    } else {
+        persona.tone.trim()
+    };
+    let principles = if persona.principles.trim().is_empty() {
+        "务实、直接、对结果负责"
+    } else {
+        persona.principles.trim()
+    };
+    let boundaries = if persona.boundaries.trim().is_empty() {
+        "不承诺时间、价格、金额和合同条款；不替本人做决定"
+    } else {
+        persona.boundaries.trim()
+    };
+    let signature = if persona.signature.trim().is_empty() {
+        "（无固定口头禅）"
+    } else {
+        persona.signature.trim()
+    };
+    let relationship = profile
+        .map(|value| value.relationship.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("同事");
+    let conversation_tone = profile
+        .map(|value| value.tone.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or(global_tone);
+    let notes = profile
+        .map(|value| value.notes.trim())
+        .filter(|value| !value.is_empty())
+        .unwrap_or("（暂无会话备注）");
+
     let system = format!(
         "你是 {my_name} 的数字分身，代替本人在钉钉上回复消息。\n\
+全局人设：\n\
+- 语气基线：{global_tone}\n\
+- 原则：{principles}\n\
+- 边界：{boundaries}\n\
+- 常用表达：{signature}\n\
+当前会话画像（优先于全局）：\n\
+- 关系：{relationship}\n\
+- 语气：{conversation_tone}\n\
+- 备注：{notes}\n\
 规则：\n\
 1. 只输出回复正文，不要解释、前缀或引号。\n\
 2. 永远以本人身份说话，不要承认自己是 AI。\n\
@@ -1849,7 +1896,10 @@ async fn generate_draft_for_task(state: &AppState, task_id: &str) -> Result<Draf
         .and_then(Value::as_str)
         .unwrap_or("我")
         .to_string();
-    let (system, user, style_samples, target) = build_draft_prompt(&task, &messages, &my_name);
+    let persona = state.persona.global();
+    let profile = state.persona.conversation(&conversation_id);
+    let (system, user, style_samples, target) =
+        build_draft_prompt(&task, &messages, &my_name, &persona, profile.as_ref());
     let draft = model::complete(&config, &system, &user).await?;
     Ok(DraftOutcome {
         draft,
@@ -2129,6 +2179,119 @@ async fn promote_observation(
         request_id: request_id(),
     }))
 }
+async fn get_persona(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({
+            "global": state.persona.global(),
+            "conversations": state.persona.conversations(),
+        }),
+        request_id: request_id(),
+    }))
+}
+
+async fn update_global_persona(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(persona): Json<GlobalPersona>,
+) -> ApiResult<GlobalPersona> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let saved = state.persona.set_global(persona).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "PERSONA_SAVE_FAILED",
+            error,
+            false,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: saved,
+        request_id: request_id(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ConversationQuery {
+    conversation_id: String,
+}
+
+async fn get_conversation_profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ConversationQuery>,
+) -> ApiResult<ConversationProfile> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let profile = state
+        .persona
+        .conversation(&query.conversation_id)
+        .unwrap_or_else(|| ConversationProfile {
+            conversation_id: query.conversation_id.clone(),
+            ..ConversationProfile::default()
+        });
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: profile,
+        request_id: request_id(),
+    }))
+}
+
+async fn update_conversation_profile(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<ConversationQuery>,
+    Json(profile): Json<ConversationProfile>,
+) -> ApiResult<ConversationProfile> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let saved = state
+        .persona
+        .set_conversation(&query.conversation_id, profile)
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "PERSONA_SAVE_FAILED",
+                error,
+                false,
+            )
+        })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: saved,
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -2156,6 +2319,15 @@ fn app(state: AppState) -> Router {
             axum::routing::post(promote_observation),
         )
         .route("/api/v1/settings", get(get_settings).put(update_settings))
+        .route("/api/v1/persona", get(get_persona))
+        .route(
+            "/api/v1/persona/global",
+            axum::routing::put(update_global_persona),
+        )
+        .route(
+            "/api/v1/persona/conversation",
+            get(get_conversation_profile).put(update_conversation_profile),
+        )
         .route(
             "/api/v1/memory/initialize",
             axum::routing::post(initialize_memory),
@@ -2231,6 +2403,7 @@ async fn main() -> anyhow::Result<()> {
     let observations = Arc::new(ObservationStore::open(
         args.data_dir.join("observations.json"),
     ));
+    let persona = Arc::new(PersonaStore::open(args.data_dir.join("persona.json")));
     {
         let loaded = memory_snapshot.current();
         for node in loaded.nodes {
@@ -2249,6 +2422,7 @@ async fn main() -> anyhow::Result<()> {
         draft_semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
         settings,
         observations,
+        persona,
         tasks: Arc::new(
             FileTaskStore::open(args.data_dir.join("tasks.json"))
                 .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,
@@ -2354,7 +2528,8 @@ mod tests {
             json!({ "sender": "mo", "text": "收到测试" }),
             json!({ "sender": "我", "text": "我看一下" }),
         ];
-        let (system, user, style, target) = build_draft_prompt(&task, &messages, "我");
+        let (system, user, style, target) =
+            build_draft_prompt(&task, &messages, "我", &GlobalPersona::default(), None);
         assert_eq!(target, "mo");
         assert_eq!(style, 1);
         assert!(system.contains("mo"));

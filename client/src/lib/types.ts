@@ -134,6 +134,27 @@ export interface SendMessageResult {
   raw: unknown;
 }
 
+export interface GlobalPersona {
+  name: string;
+  tone: string;
+  principles: string;
+  boundaries: string;
+  signature: string;
+  updated_at?: string | null;
+}
+
+export interface ConversationProfile {
+  conversation_id: string;
+  relationship: string;
+  tone: string;
+  notes: string;
+  updated_at?: string | null;
+}
+
+export interface PersonaBundle {
+  global: GlobalPersona;
+  conversations: ConversationProfile[];
+}
 export interface Settings {
   auto_draft: boolean;
   auto_verify_low_risk: boolean;

@@ -4,6 +4,7 @@ import type { TwinApi } from '../lib/api';
 import type { MemoryGraph, MemoryNode } from '../lib/types';
 import { useToast } from '../hooks/toastContext';
 import type { GraphActions } from '../components/GraphCanvas';
+import { PersonaPanel } from './PersonaPanel';
 
 const GraphCanvas = lazy(async () => {
   const module = await import('../components/GraphCanvas');
@@ -54,6 +55,7 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
   const [selected, setSelected] = useState<MemoryNode | null>(null);
   const [actions, setActions] = useState<GraphActions | null>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [view, setView] = useState<'graph' | 'persona'>('graph');
 
   const loadGraph = useCallback(async () => {
     try {
@@ -112,6 +114,10 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
   const railStyle = { '--rail-width': inboxOpen ? '300px' : '76px' } as CSSProperties;
 
   return (
+    <>
+      {view === 'persona' ? (
+        <PersonaPanel api={api} nodes={nodes} onBack={() => setView('graph')} />
+      ) : (
     <div className="memory-workbench stagger-in" style={railStyle}>
       <section className="panel memory-graph-panel">
         <header className="memory-toolbar">
@@ -151,6 +157,9 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
           </div>
 
           <div className="memory-tools">
+            <button className="button small" type="button" onClick={() => setView('persona')}>
+              人设
+            </button>
             <label className="memory-search">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="11" cy="11" r="6.5" />
@@ -289,5 +298,7 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
         )}
       </aside>
     </div>
+      )}
+    </>
   );
 }

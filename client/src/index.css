@@ -912,3 +912,25 @@
   accent-color: var(--blue-deep);
   cursor: pointer;
 }
+/* 人设与会话画像 */
+.persona-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.persona-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.persona-form .button {
+  justify-self: start;
+}
+
+@media (max-width: 1100px) {
+  .persona-layout {
+    grid-template-columns: 1fr;
+  }
+}

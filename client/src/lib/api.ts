@@ -5,7 +5,10 @@ import type {
   DraftResult,
   DwsStatus,
   ModelConfigView,
+  ConversationProfile,
+  GlobalPersona,
   Observation,
+  PersonaBundle,
   Settings,
   MemoryGraph,
   MemoryImportResult,
@@ -93,6 +96,32 @@ export class TwinApi {
     return this.request<MemoryStats>('/api/v1/memory/stats');
   }
 
+  getPersona(): Promise<PersonaBundle> {
+    return this.request<PersonaBundle>('/api/v1/persona');
+  }
+
+  saveGlobalPersona(persona: GlobalPersona): Promise<GlobalPersona> {
+    return this.request<GlobalPersona>('/api/v1/persona/global', {
+      method: 'PUT',
+      body: JSON.stringify(persona),
+    });
+  }
+
+  getConversationProfile(conversationId: string): Promise<ConversationProfile> {
+    return this.request<ConversationProfile>(
+      `/api/v1/persona/conversation?conversation_id=${encodeURIComponent(conversationId)}`,
+    );
+  }
+
+  saveConversationProfile(
+    conversationId: string,
+    profile: ConversationProfile,
+  ): Promise<ConversationProfile> {
+    return this.request<ConversationProfile>(
+      `/api/v1/persona/conversation?conversation_id=${encodeURIComponent(conversationId)}`,
+      { method: 'PUT', body: JSON.stringify(profile) },
+    );
+  }
   getSettings(): Promise<Settings> {
     return this.request<Settings>('/api/v1/settings');
   }

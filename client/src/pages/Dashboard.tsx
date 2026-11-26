@@ -70,22 +70,18 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
         <article className="stat-card stagger-in">
           <div className="stat-label">自动执行</div>
           <div className="stat-value" data-count={tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length}>0</div>
-          <div className="stat-note">低风险且符合规则</div>
         </article>
         <article className="stat-card stagger-in">
           <div className="stat-label">待你确认</div>
           <div className="stat-value" data-count={pending.length}>0</div>
-          <div className="stat-note">只通知需要你决定的事</div>
         </article>
         <article className="stat-card stagger-in">
           <div className="stat-label">执行中</div>
           <div className="stat-value" data-count={running}>0</div>
-          <div className="stat-note">交互任务优先，后台任务排队</div>
         </article>
         <article className="stat-card stagger-in">
           <div className="stat-label">风险拦截</div>
           <div className="stat-value" data-count={risky}>0</div>
-          <div className="stat-note">承诺、外发和身份质疑</div>
         </article>
       </div>
 
@@ -94,7 +90,6 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
           <div className="panel-header">
             <div>
               <h2>待你确认</h2>
-              <p>只通知需要你决定的事</p>
             </div>
             <button className="text-link" type="button" onClick={() => onNavigate('tasks')}>
               查看全部
@@ -128,7 +123,6 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
           <div className="panel-header">
             <div>
               <h2>系统状态</h2>
-              <p>服务端与执行环境</p>
             </div>
             <span className={`badge ${data.connected ? 'sage' : 'neutral'}`}>{data.connected ? '健康' : '离线'}</span>
           </div>

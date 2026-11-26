@@ -98,7 +98,6 @@ export function Agents({ data }: { data: TwinData }) {
           <div className="panel-header">
             <div>
               <h2>核心模型</h2>
-              <p>负责判断、记忆和风格</p>
             </div>
             <span className={`badge ${model.baseUrl && model.model ? 'sage' : 'neutral'}`}>
               {model.baseUrl && model.model ? '已配置' : '待配置'}
@@ -209,7 +208,6 @@ export function Agents({ data }: { data: TwinData }) {
           <div className="panel-header">
             <div>
               <h2>工作区权限</h2>
-              <p>默认隔离，完全访问需显式开启</p>
             </div>
           </div>
           <div className="permission-grid">

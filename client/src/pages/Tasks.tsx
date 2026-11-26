@@ -148,7 +148,6 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
           <div className="panel-header">
             <div>
               <h2>任务队列</h2>
-              <p>交互任务优先，后台任务排队</p>
             </div>
             <span className="badge neutral">共 {filtered.length} 条</span>
           </div>

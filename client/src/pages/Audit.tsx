@@ -56,7 +56,7 @@ export function Audit({ data, connection, onDisconnect, onRefresh }: AuditProps)
       <div className="audit-layout">
         <section className="panel stagger-in">
           <div className="panel-header">
-            <div><h2>操作记录</h2><p>动作、依据、确认人、结果和证据</p></div>
+            <div><h2>操作记录</h2></div>
             <button className="text-link" type="button" onClick={exportAll}>导出</button>
           </div>
           <div className="table-wrap">
@@ -83,7 +83,7 @@ export function Audit({ data, connection, onDisconnect, onRefresh }: AuditProps)
           </div>
 
           <div className="panel-header" style={{ marginTop: 24 }}>
-            <div><h2>实时事件</h2><p>WebSocket 推送，最近 12 条</p></div>
+            <div><h2>实时事件</h2></div>
             <span className={`badge ${data.connected ? 'sage' : 'neutral'}`}>{data.connected ? '已连接' : '未连接'}</span>
           </div>
           <div className="event-list">
@@ -102,7 +102,7 @@ export function Audit({ data, connection, onDisconnect, onRefresh }: AuditProps)
 
         <section className="panel stagger-in">
           <div className="panel-header">
-            <div><h2>本地存储</h2><p>永久保留模式</p></div>
+            <div><h2>本地存储</h2></div>
             <span className="badge neutral">无遥测</span>
           </div>
           <div className="storage-segments" aria-label="存储占用">

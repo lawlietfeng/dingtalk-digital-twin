@@ -105,7 +105,12 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
       await persistDraftConfig();
       const result = await api.listModels();
       setModels(result.models);
-      toast(result.models.length ? `获取到 ${result.models.length} 个模型。` : '没有获取到模型，请手动填写。');
+      if (!model.model.trim() && result.models[0]) {
+        setModel((prev) => ({ ...prev, model: result.models[0] }));
+        toast(`获取到 ${result.models.length} 个模型，已选择 ${result.models[0]}。`);
+      } else {
+        toast(result.models.length ? `获取到 ${result.models.length} 个模型。` : '没有获取到模型，请手动填写。');
+      }
     } catch (error) {
       toast(error instanceof Error ? error.message : '获取模型失败');
     } finally {
@@ -114,8 +119,12 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
   }
 
   async function testConnection() {
-    if (!model.baseUrl.trim() || !model.model.trim()) {
-      toast('请先填写 Base URL 和模型。');
+    if (!model.baseUrl.trim()) {
+      toast('请填写 Base URL。');
+      return;
+    }
+    if (!model.model.trim()) {
+      toast('请先选择模型，再测试连接。');
       return;
     }
     try {
@@ -128,8 +137,12 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
   }
 
   async function saveModel() {
-    if (!model.baseUrl.trim() || !model.model.trim()) {
-      toast('Base URL 和模型不能为空。');
+    if (!model.baseUrl.trim()) {
+      toast('请填写 Base URL。');
+      return;
+    }
+    if (!model.model.trim()) {
+      toast('请填写模型名称，或先点“获取模型列表”选择一个。');
       return;
     }
     setSaving(true);
@@ -213,6 +226,20 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
                     ))}
                   </datalist>
                 </label>
+                {models.length > 0 ? (
+                  <div className="model-options">
+                    {models.slice(0, 16).map((item) => (
+                      <button
+                        key={item}
+                        className={`model-chip${model.model === item ? ' active' : ''}`}
+                        type="button"
+                        onClick={() => setModel((prev) => ({ ...prev, model: item }))}
+                      >
+                        {item}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 <label className="field-label">
                   上下文窗口
                   <input

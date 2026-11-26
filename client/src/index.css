@@ -739,3 +739,14 @@
 .field-label { font-size: 12px; }
 .detail-block p { font-size: 14px; line-height: 1.75; }
 .panel-header p { font-size: 13px; }
+/* 草稿元信息 */
+.draft-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--muted);
+}

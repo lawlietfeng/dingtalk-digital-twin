@@ -50,6 +50,7 @@ export interface ServiceStatus {
   mode: string;
   startedAt: string;
   memory: { backend: string; nodes: number; edges: number };
+  model: { configured: boolean };
   dws: { authenticated: boolean; message: string };
 }
 
@@ -132,6 +133,22 @@ export interface SendMessageResult {
   raw: unknown;
 }
 
+export interface ModelConfigView {
+  base_url: string;
+  api_key: string;
+  model: string;
+  context_window: number;
+  reasoning: string;
+  configured: boolean;
+}
+
+export interface DraftResult {
+  draft: string;
+  model: string;
+  contextMessages: number;
+  styleSamples: number;
+  target: string;
+}
 export interface ModelConfig {
   baseUrl: string;
   apiKey: string;

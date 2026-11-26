@@ -1,3 +1,5 @@
+mod model;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State, WebSocketUpgrade},
@@ -23,6 +25,8 @@ use twin_gateway::{DingTalkGateway, SendMessageRequest};
 use twin_memory::{Edge, EdgeStatus, GrafeoMemoryStore, MemoryStore, Node, NodeKind};
 use twin_risk::{RiskEngine, RiskRequest};
 use twin_tasks::{FileTaskStore, ProposalDraft, TaskStore, TaskStoreError};
+
+use model::{ModelConfig, ModelConfigStore};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -56,6 +60,7 @@ struct AppState {
     started_at: DateTime<Utc>,
     memory: Arc<GrafeoMemoryStore>,
     memory_snapshot: Arc<MemorySnapshotStore>,
+    model: Arc<ModelConfigStore>,
     tasks: Arc<FileTaskStore>,
     risk: Arc<RiskEngine>,
     workspace_root: PathBuf,
@@ -433,6 +438,7 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
             "mode": "developer_preview",
             "startedAt": state.started_at,
             "memory": { "backend": "grafeo", "nodes": counts.0, "edges": counts.1 },
+            "model": { "configured": state.model.get().is_configured() },
             "dws": { "authenticated": dws_authenticated, "message": dws_message },
         }),
         request_id: request_id(),
@@ -1197,6 +1203,274 @@ async fn initialize_memory(
         request_id: request_id(),
     }))
 }
+async fn get_model_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: state.model.get().masked(),
+        request_id: request_id(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct UpdateModelRequest {
+    base_url: String,
+    model: String,
+    api_key: Option<String>,
+    context_window: Option<u32>,
+    reasoning: Option<String>,
+}
+
+async fn update_model_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<UpdateModelRequest>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let existing = state.model.get();
+    let api_key = match request.api_key {
+        Some(value) if !value.trim().is_empty() && !value.contains("••••") => value,
+        _ => existing.api_key,
+    };
+    let config = ModelConfig {
+        base_url: request.base_url.trim().to_string(),
+        api_key,
+        model: request.model.trim().to_string(),
+        context_window: request.context_window.unwrap_or(128_000),
+        reasoning: request.reasoning.unwrap_or_else(|| "high".to_string()),
+    };
+    let saved = state.model.set(config).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "MODEL_SAVE_FAILED",
+            error,
+            false,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: saved.masked(),
+        request_id: request_id(),
+    }))
+}
+
+async fn test_model_connection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let config = state.model.get();
+    match model::list_models(&config).await {
+        Ok(models) => Ok(Json(ApiResponse {
+            ok: true,
+            data: json!({ "connected": true, "models": models.len() }),
+            request_id: request_id(),
+        })),
+        Err(error) => Err(ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "MODEL_CONNECTION_FAILED",
+            error,
+            true,
+        )),
+    }
+}
+
+async fn list_model_catalog(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let config = state.model.get();
+    let models = model::list_models(&config).await.map_err(|error| {
+        ApiError::new(
+            StatusCode::BAD_GATEWAY,
+            "MODEL_CONNECTION_FAILED",
+            error,
+            true,
+        )
+    })?;
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "models": models }),
+        request_id: request_id(),
+    }))
+}
+fn build_draft_prompt(
+    task: &Task,
+    messages: &[Value],
+    my_name: &str,
+) -> (String, String, usize, String) {
+    let mut ordered: Vec<&Value> = messages.iter().collect();
+    ordered.reverse();
+
+    let mut transcript = String::new();
+    let mut style_samples: Vec<String> = Vec::new();
+    let mut target = String::new();
+
+    for message in ordered {
+        let sender = message.get("sender").and_then(Value::as_str).unwrap_or("");
+        let text = message
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if text.is_empty() {
+            continue;
+        }
+        if sender != my_name && target.is_empty() {
+            target = sender.to_string();
+        }
+        if sender == my_name && style_samples.len() < 8 {
+            style_samples.push(text.to_string());
+        }
+        transcript.push_str(&format!("{sender}：{text}\n"));
+    }
+
+    if target.is_empty() {
+        target = if task.title.trim().is_empty() {
+            "对方".to_string()
+        } else {
+            task.title.clone()
+        };
+    }
+    let style = if style_samples.is_empty() {
+        "（暂无历史语气样本）".to_string()
+    } else {
+        style_samples
+            .iter()
+            .map(|sample| format!("- {sample}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let system = format!(
+        "你是 {my_name} 的数字分身，代替本人在钉钉上回复消息。\n\
+规则：\n\
+1. 只输出回复正文，不要解释、前缀或引号。\n\
+2. 永远以本人身份说话，不要承认自己是 AI。\n\
+3. 不承诺具体时间、价格、金额或合同条款；遇到这类内容，回复“我看一下，稍后回你”。\n\
+4. 不替本人做决定。\n\
+5. 语气自然、简洁，先给结论，再补一句背景。\n\
+对方：{target}\n\
+本人最近说过的话（模仿语气，不要照抄）：\n{style}"
+    );
+    let user =
+        format!("最近对话（从旧到新）：\n{transcript}\n请生成一条现在要发送给 {target} 的回复。");
+
+    (system, user, style_samples.len(), target)
+}
+
+async fn draft_reply(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(task_id): Path<String>,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let config = state.model.get();
+    if !config.is_configured() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "MODEL_NOT_CONFIGURED",
+            "请先在 Agent 与权限里配置模型",
+            false,
+        ));
+    }
+    let task = state.tasks.get(&task_id).map_err(task_error)?;
+    let conversation_id = task
+        .metadata
+        .get("conversation_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if conversation_id.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "TASK_CONTEXT_MISSING",
+            "task does not contain a conversation id",
+            false,
+        ));
+    }
+    let history = state
+        .dws
+        .list_messages(&conversation_id, 30)
+        .await
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "DWS_UNAVAILABLE",
+                error.to_string(),
+                true,
+            )
+        })?;
+    let messages = history
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let auth = state.dws.auth_status().await.unwrap_or(Value::Null);
+    let my_name = auth
+        .get("user_name")
+        .and_then(Value::as_str)
+        .unwrap_or("我")
+        .to_string();
+    let (system, user, style_samples, target) = build_draft_prompt(&task, &messages, &my_name);
+    let draft = model::complete(&config, &system, &user)
+        .await
+        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, "MODEL_FAILED", error, true))?;
+    let _ = state.events.publish(
+        "task.draft.generated",
+        json!({ "taskId": task_id, "model": config.model, "contextMessages": messages.len() }),
+    );
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({
+            "draft": draft,
+            "model": config.model,
+            "contextMessages": messages.len(),
+            "styleSamples": style_samples,
+            "target": target,
+        }),
+        request_id: request_id(),
+    }))
+}
 fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -1205,6 +1479,15 @@ fn app(state: AppState) -> Router {
         .route("/api/v1/dws/status", get(dws_status))
         .route("/api/v1/memory/stats", get(memory_stats))
         .route("/api/v1/memory/graph", get(memory_graph))
+        .route(
+            "/api/v1/model",
+            get(get_model_config).put(update_model_config),
+        )
+        .route(
+            "/api/v1/model/test",
+            axum::routing::post(test_model_connection),
+        )
+        .route("/api/v1/model/list", get(list_model_catalog))
         .route(
             "/api/v1/memory/initialize",
             axum::routing::post(initialize_memory),
@@ -1224,6 +1507,10 @@ fn app(state: AppState) -> Router {
         .route(
             "/api/v1/tasks/{task_id}/reply",
             axum::routing::post(reply_task),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/draft",
+            axum::routing::post(draft_reply),
         )
         .route(
             "/api/v1/tasks/{task_id}/approve",
@@ -1267,6 +1554,7 @@ async fn main() -> anyhow::Result<()> {
     let gateway = DingTalkGateway::new(dws.clone());
     let memory = Arc::new(GrafeoMemoryStore::default());
     let memory_snapshot = Arc::new(MemorySnapshotStore::open(args.data_dir.join("memory.json")));
+    let model = Arc::new(ModelConfigStore::open(args.data_dir.join("model.json")));
     {
         let loaded = memory_snapshot.current();
         for node in loaded.nodes {
@@ -1281,6 +1569,7 @@ async fn main() -> anyhow::Result<()> {
         started_at: Utc::now(),
         memory: memory.clone(),
         memory_snapshot,
+        model,
         tasks: Arc::new(
             FileTaskStore::open(args.data_dir.join("tasks.json"))
                 .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,
@@ -1371,6 +1660,27 @@ mod tests {
                 .any(|node| node.kind == NodeKind::Person && node.label == "张三")
         );
         assert!(edges.iter().any(|edge| edge.relation == "member_of"));
+    }
+    #[test]
+    fn draft_prompt_includes_target_and_style() {
+        let task = Task::new(
+            "回复 mo",
+            "测试",
+            DeliverableType::MessageDraft,
+            RiskLevel::L1,
+            "mo",
+            "owner",
+        );
+        let messages = vec![
+            json!({ "sender": "mo", "text": "收到测试" }),
+            json!({ "sender": "我", "text": "我看一下" }),
+        ];
+        let (system, user, style, target) = build_draft_prompt(&task, &messages, "我");
+        assert_eq!(target, "mo");
+        assert_eq!(style, 1);
+        assert!(system.contains("mo"));
+        assert!(system.contains("我看一下"));
+        assert!(user.contains("收到测试"));
     }
     #[test]
     fn constant_time_compare_works() {

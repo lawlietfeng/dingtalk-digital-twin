@@ -176,7 +176,7 @@ function Root() {
       live={data.connected}
       liveLabel={data.connected ? '实时连接' : '连接中断'}
       dwsReady={Boolean(data.status?.dws.authenticated)}
-      modelReady={modelReady}
+      modelReady={Boolean(data.status?.model?.configured) || modelReady}
     >
       {data.error ? (
         <div className="inline-warning">
@@ -191,7 +191,7 @@ function Root() {
           <Tasks api={api} tasks={data.tasks} selectedId={selectedTask} onSelect={setSelectedTask} onRefresh={refresh} />
         ) : null}
         {page === 'memory' && api ? <Memory data={data} api={api} theme={theme} onRefresh={refresh} /> : null}
-        {page === 'agents' ? <Agents data={data} /> : null}
+        {page === 'agents' && api ? <Agents data={data} api={api} /> : null}
         {page === 'audit' ? (
           <Audit
             data={data}

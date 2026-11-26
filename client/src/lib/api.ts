@@ -2,7 +2,9 @@ import type {
   AgentInfo,
   ApiEnvelope,
   ApiErrorEnvelope,
+  DraftResult,
   DwsStatus,
+  ModelConfigView,
   MemoryGraph,
   MemoryImportResult,
   MemoryStats,
@@ -89,6 +91,35 @@ export class TwinApi {
     return this.request<MemoryStats>('/api/v1/memory/stats');
   }
 
+  getModel(): Promise<ModelConfigView> {
+    return this.request<ModelConfigView>('/api/v1/model');
+  }
+
+  saveModel(input: {
+    base_url: string;
+    api_key?: string;
+    model: string;
+    context_window?: number;
+    reasoning?: string;
+  }): Promise<ModelConfigView> {
+    return this.request<ModelConfigView>('/api/v1/model', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  }
+
+  listModels(): Promise<{ models: string[] }> {
+    return this.request<{ models: string[] }>('/api/v1/model/list');
+  }
+  testModel(): Promise<{ connected: boolean; models: number }> {
+    return this.request<{ connected: boolean; models: number }>('/api/v1/model/test', {
+      method: 'POST',
+    });
+  }
+
+  draftReply(taskId: string): Promise<DraftResult> {
+    return this.request<DraftResult>(`/api/v1/tasks/${taskId}/draft`, { method: 'POST' });
+  }
   memoryGraph(): Promise<MemoryGraph> {
     return this.request<MemoryGraph>('/api/v1/memory/graph');
   }

@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { TwinData } from '../hooks/useTwin';
 import type { ModelConfig } from '../lib/types';
+import type { TwinApi } from '../lib/api';
 import { Modal } from '../components/Modal';
 import { useToast } from '../hooks/toastContext';
 
@@ -17,7 +18,7 @@ function loadModel(): ModelConfig {
   return { baseUrl: '', apiKey: '', model: '', contextWindow: 128000, reasoning: 'high' };
 }
 
-export function Agents({ data }: { data: TwinData }) {
+export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
   const toast = useToast();
   const [model, setModel] = useState<ModelConfig>(loadModel);
   const [editing, setEditing] = useState(!model.baseUrl || !model.model);
@@ -28,6 +29,71 @@ export function Agents({ data }: { data: TwinData }) {
   const [saving, setSaving] = useState(false);
 
   const codex = useMemo(() => data.agents.find((agent) => agent.id === 'codex'), [data.agents]);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const remote = await api.getModel();
+        if (!alive) return;
+        if (remote.configured) {
+          setModel({
+            baseUrl: remote.base_url,
+            apiKey: remote.api_key,
+            model: remote.model,
+            contextWindow: remote.context_window,
+            reasoning: remote.reasoning as ModelConfig['reasoning'],
+          });
+          setEditing(false);
+          window.localStorage.setItem(
+            MODEL_KEY,
+            JSON.stringify({
+              baseUrl: remote.base_url,
+              apiKey: '',
+              model: remote.model,
+              contextWindow: remote.context_window,
+              reasoning: remote.reasoning,
+            }),
+          );
+          window.dispatchEvent(new Event('lawliet-model-changed'));
+          return;
+        }
+        const local = loadModel();
+        if (local.baseUrl && local.model) {
+          const saved = await api.saveModel({
+            base_url: local.baseUrl,
+            api_key: local.apiKey,
+            model: local.model,
+            context_window: local.contextWindow,
+            reasoning: local.reasoning,
+          });
+          if (!alive) return;
+          setModel({ ...local, apiKey: saved.api_key });
+          setEditing(false);
+          window.localStorage.setItem(
+            MODEL_KEY,
+            JSON.stringify({ ...local, apiKey: '' }),
+          );
+          window.dispatchEvent(new Event('lawliet-model-changed'));
+        }
+      } catch {
+        // 服务端不可用时保留本地配置
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+
+  async function persistDraftConfig(): Promise<void> {
+    const saved = await api.saveModel({
+      base_url: model.baseUrl,
+      api_key: model.apiKey,
+      model: model.model,
+      context_window: model.contextWindow,
+      reasoning: model.reasoning,
+    });
+    setModel((prev) => ({ ...prev, apiKey: saved.api_key }));
+  }
 
   async function fetchModels() {
     if (!model.baseUrl.trim()) {
@@ -36,16 +102,10 @@ export function Agents({ data }: { data: TwinData }) {
     }
     setFetching(true);
     try {
-      const response = await fetch(`${model.baseUrl.replace(/\/+$/, '')}/models`, {
-        headers: model.apiKey ? { Authorization: `Bearer ${model.apiKey}` } : {},
-      });
-      if (!response.ok) throw new Error(`获取失败（HTTP ${response.status}）`);
-      const body = (await response.json()) as { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
-      const list = (body.data ?? body.models ?? [])
-        .map((item) => ('id' in item && item.id ? item.id : ''))
-        .filter(Boolean);
-      setModels(list);
-      toast(list.length ? `获取到 ${list.length} 个模型。` : '没有获取到模型，请手动填写。');
+      await persistDraftConfig();
+      const result = await api.listModels();
+      setModels(result.models);
+      toast(result.models.length ? `获取到 ${result.models.length} 个模型。` : '没有获取到模型，请手动填写。');
     } catch (error) {
       toast(error instanceof Error ? error.message : '获取模型失败');
     } finally {
@@ -59,26 +119,38 @@ export function Agents({ data }: { data: TwinData }) {
       return;
     }
     try {
-      const response = await fetch(`${model.baseUrl.replace(/\/+$/, '')}/models`, {
-        headers: model.apiKey ? { Authorization: `Bearer ${model.apiKey}` } : {},
-      });
-      toast(response.ok ? '连接测试通过。' : `连接失败（HTTP ${response.status}）。`);
+      await persistDraftConfig();
+      const result = await api.testModel();
+      toast(`连接测试通过，${result.models} 个模型可用。`);
     } catch (error) {
       toast(error instanceof Error ? error.message : '连接失败');
     }
   }
 
-  function saveModel() {
+  async function saveModel() {
     if (!model.baseUrl.trim() || !model.model.trim()) {
       toast('Base URL 和模型不能为空。');
       return;
     }
     setSaving(true);
-    window.localStorage.setItem(MODEL_KEY, JSON.stringify(model));
-    window.dispatchEvent(new Event('lawliet-model-changed'));
-    setSaving(false);
-    setEditing(false);
-    toast('核心模型配置已保存到本机。');
+    try {
+      const saved = await api.saveModel({
+        base_url: model.baseUrl,
+        api_key: model.apiKey,
+        model: model.model,
+        context_window: model.contextWindow,
+        reasoning: model.reasoning,
+      });
+      setModel((prev) => ({ ...prev, apiKey: saved.api_key }));
+      window.localStorage.setItem(MODEL_KEY, JSON.stringify({ ...model, apiKey: '' }));
+      window.dispatchEvent(new Event('lawliet-model-changed'));
+      setEditing(false);
+      toast('核心模型配置已保存到本机服务。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
   }
 
   function choosePermission(value: string) {

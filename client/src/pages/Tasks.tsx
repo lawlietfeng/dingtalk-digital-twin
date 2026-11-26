@@ -60,6 +60,8 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   const [executePrompt, setExecutePrompt] = useState('');
   const [sandbox, setSandbox] = useState<'read_only' | 'workspace_write' | 'danger_full_access'>('workspace_write');
   const [dangerOpen, setDangerOpen] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [draftMeta, setDraftMeta] = useState<{ model: string; contextMessages: number; styleSamples: number } | null>(null);
 
   const filtered = useMemo(() => {
     const entry = FILTERS.find((item) => item.key === filter) ?? FILTERS[0];
@@ -91,6 +93,24 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     }
   }
 
+  async function generateDraft() {
+    if (!selected || drafting) return;
+    setDrafting(true);
+    try {
+      const result = await api.draftReply(selected.task_id);
+      setReplyText(result.draft);
+      setDraftMeta({
+        model: result.model,
+        contextMessages: result.contextMessages,
+        styleSamples: result.styleSamples,
+      });
+      toast(`草稿已生成：${result.contextMessages} 条上下文，${result.styleSamples} 条语气样本。`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '生成草稿失败');
+    } finally {
+      setDrafting(false);
+    }
+  }
   async function sendReply() {
     if (!selected || !replyText.trim() || busy) return;
     setBusy(true);
@@ -237,7 +257,18 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                     placeholder="输入回复内容…"
                     onChange={(event) => setReplyText(event.target.value)}
                   />
+                  {draftMeta ? (
+                    <div className="draft-meta">
+                      <span className="badge blue">AI 草稿</span>
+                      <span>{draftMeta.model}</span>
+                      <span>{draftMeta.contextMessages} 条上下文</span>
+                      <span>{draftMeta.styleSamples} 条语气样本</span>
+                    </div>
+                  ) : null}
                   <div className="detail-actions">
+                    <button className="button" type="button" disabled={drafting} onClick={generateDraft}>
+                      {drafting ? '生成中…' : '生成草稿'}
+                    </button>
                     <button className="button primary" type="button" disabled={busy || !replyText.trim()} onClick={sendReply}>
                       发送并回读
                     </button>

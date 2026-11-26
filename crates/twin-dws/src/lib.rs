@@ -71,6 +71,26 @@ impl DwsClient {
             .map_err(|error| DwsError::InvalidJson(format!("{error}: {stdout}")))
     }
 
+    /// 读取指定会话最近的消息（只读）。
+    pub async fn list_messages(
+        &self,
+        conversation_id: &str,
+        limit: u32,
+    ) -> Result<Value, DwsError> {
+        let limit = limit.to_string();
+        self.run_json(&[
+            "chat",
+            "+chat-messages",
+            "--conversation-id",
+            conversation_id,
+            "--limit",
+            &limit,
+            "--yes",
+            "-f",
+            "json",
+        ])
+        .await
+    }
     /// 列出当前用户加入的会话（群聊 + 单聊），自动读取全部页。
     pub async fn list_conversations(&self) -> Result<Value, DwsError> {
         self.run_json(&[

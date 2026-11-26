@@ -37,6 +37,11 @@ function formatTime(value: string): string {
   return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+function displayTaskSender(task: Task): string {
+  const name = task.metadata?.sender;
+  if (typeof name === 'string' && name.trim()) return name;
+  return displayPerson(task.requester_id);
+}
 function displayPerson(id: string): string {
   if (id === 'owner') return '我';
   if (id === 'colleague') return '同事';
@@ -203,7 +208,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   <span>
                     <span className="task-title">{task.title}</span>
                     <span className="task-meta">
-                      {displayPerson(task.requester_id)} · {DELIVERABLE_LABEL[task.deliverable_type]} · {formatTime(task.updated_at)}
+                      {displayTaskSender(task)} · {DELIVERABLE_LABEL[task.deliverable_type]} · {formatTime(task.updated_at)}
                     </span>
                   </span>
                   <span className="task-side">
@@ -233,7 +238,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
               <div className="detail-meta">
                 <div>
                   <div className="meta-label">发起人</div>
-                  <div className="meta-value">{displayPerson(selected.requester_id)}</div>
+                  <div className="meta-value">{displayTaskSender(selected)}</div>
                 </div>
                 <div>
                   <div className="meta-label">交付物</div>

@@ -74,6 +74,7 @@ struct AppState {
     memory_snapshot: Arc<MemorySnapshotStore>,
     model: Arc<ModelConfigStore>,
     draft_semaphore: Arc<tokio::sync::Semaphore>,
+    bootstrap_semaphore: Arc<tokio::sync::Semaphore>,
     settings: Arc<SettingsStore>,
     observations: Arc<ObservationStore>,
     persona: Arc<PersonaStore>,
@@ -2821,7 +2822,7 @@ async fn generate_global_persona(
         )
         .map_err(|error| error.to_string())?;
     let _permit = state
-        .draft_semaphore
+        .bootstrap_semaphore
         .acquire()
         .await
         .map_err(|error| error.to_string())?;
@@ -2879,7 +2880,7 @@ async fn generate_conversation_profiles(
         let user = format!(
             "以下是需要分析的会话：\n{context}\n请输出 JSON 数组，每个会话一项：\n[{{\"conversation_id\":\"必须原样返回上面的会话 ID\",\"relationship\":\"关系\",\"tone\":\"本人适合的沟通语气\",\"notes\":\"1-2 句注意事项\"}}]"
         );
-        let Ok(_permit) = state.draft_semaphore.acquire().await else {
+        let Ok(_permit) = state.bootstrap_semaphore.acquire().await else {
             continue;
         };
         let raw = match model::complete(&state.model.get(), system, &user).await {
@@ -4129,6 +4130,7 @@ async fn main() -> anyhow::Result<()> {
         memory_snapshot,
         model,
         draft_semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
+        bootstrap_semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
         settings,
         observations,
         persona,

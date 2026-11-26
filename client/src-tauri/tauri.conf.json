@@ -1,13 +1,14 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Lawliet Digital Twin",
+  "mainBinaryName": "Lawliet",
   "version": "0.1.0",
   "identifier": "com.lawliet.digitaltwin",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:5173",
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build:desktop"
+    "beforeBuildCommand": "npm run build"
   },
   "app": {
     "windows": [

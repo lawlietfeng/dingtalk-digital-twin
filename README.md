@@ -74,12 +74,17 @@ cargo run -p twin-service -- `
 
 ```powershell
 cd client
-npx tauri build --debug
+npm run desktop:release
 ```
 
-安装包输出：`client\src-tauri\target\debug\bundle\nsis\`
+输出：
 
-构建前会自动编译 twin-service 并复制为 Tauri sidecar。
+- `client\src-tauri\target\release\Lawliet.exe`
+- `client\src-tauri\target\release\bundle\nsis\Lawliet Digital Twin_0.1.0_x64-setup.exe`
+
+release 版不会出现额外的 `app.exe` 控制台窗口。
+
+调试构建用 `npm run desktop:debug`，它会显示控制台窗口，方便看日志。
 
 ## 核心边界
 

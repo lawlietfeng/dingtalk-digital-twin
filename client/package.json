@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-sidecar.ps1 && npm run build",
+    "sidecar:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-sidecar.ps1 -Profile debug",
+    "sidecar:release": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-sidecar.ps1 -Profile release",
+    "desktop:debug": "npm run sidecar:debug && npm run build && npx tauri build --debug",
+    "desktop:release": "npm run sidecar:release && npm run build && npx tauri build",
     "lint": "oxlint",
     "preview": "vite preview"
   },

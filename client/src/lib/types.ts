@@ -162,6 +162,20 @@ export interface PersonaBundle {
   global: GlobalPersona;
   conversations: ConversationProfile[];
 }
+
+export interface PersonaBootstrap {
+  status: 'idle' | 'running' | 'ready' | 'failed' | string;
+  stage: string;
+  sampled_conversations: number;
+  total_conversations: number;
+  sampled_messages: number;
+  error?: string | null;
+  applied: boolean;
+  global?: GlobalPersona | null;
+  conversations: ConversationProfile[];
+  started_at?: string | null;
+  finished_at?: string | null;
+}
 export interface Settings {
   auto_draft: boolean;
   auto_verify_low_risk: boolean;

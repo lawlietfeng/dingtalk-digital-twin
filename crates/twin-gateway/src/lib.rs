@@ -5,6 +5,9 @@ use twin_dws::{DwsClient, DwsError};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendMessageRequest {
+    /// 群聊目标。设置后按群会话发送，忽略单聊接收人。
+    #[serde(default)]
+    pub conversation_id: Option<String>,
     pub target_open_dingtalk_id: String,
     pub content: String,
     pub idempotency_key: String,
@@ -42,14 +45,24 @@ impl DingTalkGateway {
         &self,
         request: SendMessageRequest,
     ) -> Result<SendMessageResult, GatewayError> {
-        let raw = self
-            .dws
-            .send_message(
-                &request.target_open_dingtalk_id,
-                &request.content,
-                &request.idempotency_key,
-            )
-            .await?;
+        let conversation_id = request
+            .conversation_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let raw = if let Some(conversation_id) = conversation_id {
+            self.dws
+                .send_group_message(conversation_id, &request.content, &request.idempotency_key)
+                .await?
+        } else {
+            self.dws
+                .send_message(
+                    &request.target_open_dingtalk_id,
+                    &request.content,
+                    &request.idempotency_key,
+                )
+                .await?
+        };
         let open_task_id = raw
             .pointer("/data/result/openTaskId")
             .and_then(Value::as_str)
@@ -109,10 +122,22 @@ mod tests {
     #[test]
     fn send_request_is_serializable() {
         let request = SendMessageRequest {
+            conversation_id: None,
             target_open_dingtalk_id: "target".to_string(),
             content: "hello".to_string(),
             idempotency_key: "key".to_string(),
         };
         assert!(serde_json::to_string(&request).unwrap().contains("hello"));
+    }
+
+    #[test]
+    fn request_accepts_missing_conversation_id() {
+        let request: SendMessageRequest = serde_json::from_value(serde_json::json!({
+            "target_open_dingtalk_id": "target",
+            "content": "hello",
+            "idempotency_key": "key"
+        }))
+        .unwrap();
+        assert!(request.conversation_id.is_none());
     }
 }

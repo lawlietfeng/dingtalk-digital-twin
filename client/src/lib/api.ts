@@ -8,6 +8,7 @@ import type {
   ConversationProfile,
   GlobalPersona,
   Observation,
+  PersonaBootstrap,
   PersonaBundle,
   RiskRule,
   Settings,
@@ -101,6 +102,22 @@ export class TwinApi {
     return this.request<PersonaBundle>('/api/v1/persona');
   }
 
+  getPersonaBootstrap(): Promise<PersonaBootstrap> {
+    return this.request<PersonaBootstrap>('/api/v1/persona/bootstrap');
+  }
+
+  startPersonaBootstrap(): Promise<{ status: string }> {
+    return this.request<{ status: string }>('/api/v1/persona/bootstrap', {
+      method: 'POST',
+    });
+  }
+
+  applyPersonaBootstrap(): Promise<PersonaBootstrap> {
+    return this.request<PersonaBootstrap>('/api/v1/persona/bootstrap/apply', {
+      method: 'POST',
+    });
+  }
+
   saveGlobalPersona(persona: GlobalPersona): Promise<GlobalPersona> {
     return this.request<GlobalPersona>('/api/v1/persona/global', {
       method: 'PUT',
@@ -123,13 +140,6 @@ export class TwinApi {
       { method: 'PUT', body: JSON.stringify(profile) },
     );
   }
-  toolUpdateDoc(input: { node: string; content: string; mode: 'append' | 'overwrite' }): Promise<unknown> {
-    return this.request<unknown>('/api/v1/tools/doc/update', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-
   toolDownloadDrive(input: { node: string; filename: string }): Promise<unknown> {
     return this.request<unknown>('/api/v1/tools/drive/download', {
       method: 'POST',
@@ -137,39 +147,6 @@ export class TwinApi {
     });
   }
 
-  toolUpdateRecord(input: { base_id: string; table_id: string; records: unknown }): Promise<unknown> {
-    return this.request<unknown>('/api/v1/tools/aitable/record/update', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-
-  toolDeleteRecord(input: { base_id: string; table_id: string; record_ids: string[] }): Promise<unknown> {
-    return this.request<unknown>('/api/v1/tools/aitable/record/delete', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-  toolCreateDoc(input: { name: string; content: string; folder?: string }): Promise<unknown> {
-    return this.request<unknown>('/api/v1/tools/doc/create', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-
-  toolUploadDrive(input: { file_path: string; folder?: string }): Promise<unknown> {
-    return this.request<unknown>('/api/v1/tools/drive/upload', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
-
-  toolCreateRecord(input: { base_id: string; table_id: string; records: unknown }): Promise<unknown> {
-    return this.request<unknown>('/api/v1/tools/aitable/record', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-  }
   toolDoc(node: string): Promise<unknown> {
     return this.request<unknown>(`/api/v1/tools/doc?node=${encodeURIComponent(node)}`);
   }
@@ -178,9 +155,6 @@ export class TwinApi {
     return this.request<unknown>(`/api/v1/tools/drive?limit=${limit}`);
   }
 
-  toolAitableBases(): Promise<unknown> {
-    return this.request<unknown>('/api/v1/tools/aitable/bases');
-  }
   riskRules(): Promise<RiskRule[]> {
     return this.request<RiskRule[]>('/api/v1/risk/rules');
   }

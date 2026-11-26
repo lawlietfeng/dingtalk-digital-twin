@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { TwinApi } from '../lib/api';
-import type { ConversationProfile, GlobalPersona, MemoryNode } from '../lib/types';
+import type { ConversationProfile, GlobalPersona, MemoryNode, PersonaBootstrap } from '../lib/types';
 import { useToast } from '../hooks/toastContext';
 
 interface PersonaPanelProps {
@@ -18,18 +18,85 @@ export function PersonaPanel({ api, nodes, onBack }: PersonaPanelProps) {
   const [conversationId, setConversationId] = useState('');
   const [profile, setProfile] = useState<ConversationProfile | null>(null);
   const [saving, setSaving] = useState(false);
+  const [bootstrap, setBootstrap] = useState<PersonaBootstrap | null>(null);
+  const [bootBusy, setBootBusy] = useState(false);
 
   useEffect(() => {
     void (async () => {
       try {
-        const bundle = await api.getPersona();
+        const [bundle, status] = await Promise.all([
+          api.getPersona(),
+          api.getPersonaBootstrap().catch(() => null),
+        ]);
         setPersona(bundle.global);
         setProfiles(bundle.conversations);
+        if (status) setBootstrap(status);
       } catch {
         setPersona({ name: '', tone: '', principles: '', boundaries: '', signature: '' });
       }
     })();
   }, [api]);
+
+  useEffect(() => {
+    if (bootstrap?.status !== 'running') return;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        try {
+          const status = await api.getPersonaBootstrap();
+          setBootstrap(status);
+          if (status.status !== 'running') {
+            const bundle = await api.getPersona();
+            setPersona(bundle.global);
+            setProfiles(bundle.conversations);
+          }
+        } catch {
+          // 轮询失败时保持当前状态
+        }
+      })();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [bootstrap?.status, api]);
+
+  async function startBootstrap() {
+    if (bootBusy) return;
+    setBootBusy(true);
+    try {
+      await api.startPersonaBootstrap();
+      setBootstrap((prev) => ({
+        ...(prev ?? {}),
+        status: 'running',
+        stage: '准备读取聊天记录',
+        sampled_conversations: 0,
+        total_conversations: 0,
+        sampled_messages: 0,
+        applied: false,
+        conversations: [],
+      }));
+      toast('已开始根据聊天记录生成人设。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '启动失败');
+    } finally {
+      setBootBusy(false);
+    }
+  }
+
+  async function applyBootstrap() {
+    if (bootBusy || !bootstrap?.global) return;
+    if (!window.confirm('用这次生成的结果覆盖当前全局人设，并补充会话画像？')) return;
+    setBootBusy(true);
+    try {
+      const saved = await api.applyPersonaBootstrap();
+      setBootstrap(saved);
+      const bundle = await api.getPersona();
+      setPersona(bundle.global);
+      setProfiles(bundle.conversations);
+      toast('人设草案已应用。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '应用失败');
+    } finally {
+      setBootBusy(false);
+    }
+  }
 
   const conversationOptions = useMemo(
     () =>
@@ -89,8 +156,63 @@ export function PersonaPanel({ api, nodes, onBack }: PersonaPanelProps) {
     }
   }
 
+  const bootstrapRunning = bootstrap?.status === 'running';
+  const bootstrapProgress =
+    bootstrap && bootstrap.total_conversations > 0
+      ? Math.min(100, Math.round((bootstrap.sampled_conversations / bootstrap.total_conversations) * 100))
+      : 0;
+
   return (
     <div className="persona-layout stagger-in">
+      <section className="panel persona-bootstrap">
+        <div className="persona-bootstrap-main">
+          <div>
+            <h2>人设初始化</h2>
+            {!bootstrap || bootstrap.status === 'idle' ? (
+              <p>首次使用会自动读取最近聊天生成人设；现在也可以手动开始。</p>
+            ) : bootstrapRunning ? (
+              <p>
+                {bootstrap.stage || '正在分析聊天记录'}
+                {bootstrap.total_conversations > 0
+                  ? ` · ${bootstrap.sampled_conversations}/${bootstrap.total_conversations} 个会话 · ${bootstrap.sampled_messages} 条消息`
+                  : ''}
+              </p>
+            ) : bootstrap.status === 'ready' ? (
+              <p>
+                {bootstrap.applied
+                  ? `已根据 ${bootstrap.sampled_conversations} 个会话、${bootstrap.sampled_messages} 条消息自动生成并应用。`
+                  : '草案已生成，尚未应用到当前人设。'}
+              </p>
+            ) : (
+              <p>{bootstrap.error || '生成失败，可以重试。'}</p>
+            )}
+          </div>
+          <div className="persona-bootstrap-actions">
+            {bootstrapRunning ? <span className="badge neutral">生成中</span> : null}
+            {!bootstrap || bootstrap.status === 'idle' ? (
+              <button className="button small primary" type="button" onClick={startBootstrap} disabled={bootBusy}>
+                {bootBusy ? '启动中…' : '从聊天记录生成'}
+              </button>
+            ) : null}
+            {bootstrap?.status === 'failed' ? (
+              <button className="button small primary" type="button" onClick={startBootstrap} disabled={bootBusy}>
+                {bootBusy ? '启动中…' : '重试'}
+              </button>
+            ) : null}
+            {bootstrap?.status === 'ready' && !bootstrap.applied ? (
+              <button className="button small primary" type="button" onClick={applyBootstrap} disabled={bootBusy}>
+                {bootBusy ? '应用中…' : '应用草案'}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {bootstrapRunning ? (
+          <div className="persona-bootstrap-bar">
+            <span style={{ width: `${bootstrapProgress}%` }} />
+          </div>
+        ) : null}
+      </section>
+
       <section className="panel">
         <header className="memory-toolbar">
           <div className="memory-title">

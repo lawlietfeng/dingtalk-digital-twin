@@ -919,6 +919,52 @@
   gap: 16px;
 }
 
+.persona-bootstrap {
+  grid-column: 1 / -1;
+}
+
+.persona-bootstrap-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.persona-bootstrap h2 {
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+
+.persona-bootstrap p {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.persona-bootstrap-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.persona-bootstrap-bar {
+  height: 5px;
+  margin-top: 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-faint);
+}
+
+.persona-bootstrap-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--blue), var(--sage));
+  transition: width 0.4s ease;
+}
+
 .persona-form {
   display: grid;
   gap: 12px;
@@ -996,9 +1042,58 @@
 
 .tool-row-meta {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--font-sans);
   font-size: 12px;
   color: var(--muted);
+}
+
+.tool-actions {
+  margin-top: 14px;
+}
+
+.tool-json {
+  padding: 14px;
+  border: 1px solid var(--line-faint);
+  border-radius: 14px;
+  background: var(--surface-faint);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue-deep);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tool-connect {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line-faint);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.tool-connect-ok {
+  color: var(--sage-deep);
+}
+
+.tool-connect-error {
+  color: #a85d5d;
 }
 
 .json-view {

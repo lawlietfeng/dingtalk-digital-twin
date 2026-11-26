@@ -172,22 +172,45 @@ impl DwsClient {
         content: &str,
         idempotency_key: &str,
     ) -> Result<Value, DwsError> {
-        let args = vec![
-            "chat".to_string(),
-            "message".to_string(),
-            "send".to_string(),
-            "--open-dingtalk-id".to_string(),
-            target_open_dingtalk_id.to_string(),
-            "--content".to_string(),
-            content.to_string(),
-            "--ai-tag=false".to_string(),
-            "--idempotency-key".to_string(),
-            idempotency_key.to_string(),
-            "--yes".to_string(),
-            "-f".to_string(),
-            "json".to_string(),
-        ];
-        self.run_json_owned(&args).await
+        self.send_with_target(
+            "--open-dingtalk-id",
+            target_open_dingtalk_id,
+            content,
+            idempotency_key,
+        )
+        .await
+    }
+
+    /// 以本人身份向群聊发送消息。群聊必须使用 openConversationId，不能使用发送人 ID。
+    pub async fn send_group_message(
+        &self,
+        conversation_id: &str,
+        content: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, DwsError> {
+        self.send_with_target(
+            "--conversation-id",
+            conversation_id,
+            content,
+            idempotency_key,
+        )
+        .await
+    }
+
+    async fn send_with_target(
+        &self,
+        target_flag: &str,
+        target: &str,
+        content: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, DwsError> {
+        self.run_json_owned(&build_send_args(
+            target_flag,
+            target,
+            content,
+            idempotency_key,
+        ))
+        .await
     }
 
     pub async fn query_send_status(&self, open_task_id: &str) -> Result<Value, DwsError> {
@@ -277,6 +300,29 @@ impl DwsClient {
     }
 }
 
+fn build_send_args(
+    target_flag: &str,
+    target: &str,
+    content: &str,
+    idempotency_key: &str,
+) -> Vec<String> {
+    vec![
+        "chat".to_string(),
+        "message".to_string(),
+        "send".to_string(),
+        target_flag.to_string(),
+        target.to_string(),
+        "--content".to_string(),
+        content.to_string(),
+        "--ai-tag=false".to_string(),
+        "--idempotency-key".to_string(),
+        idempotency_key.to_string(),
+        "--yes".to_string(),
+        "-f".to_string(),
+        "json".to_string(),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,5 +330,14 @@ mod tests {
     #[test]
     fn default_binary_is_dws() {
         assert_eq!(DwsClient::default().binary, "dws");
+    }
+
+    #[test]
+    fn group_send_uses_conversation_id_not_sender_id() {
+        let args = build_send_args("--conversation-id", "cid-group", "hello", "key");
+        assert!(args.iter().any(|value| value == "--conversation-id"));
+        assert!(args.iter().any(|value| value == "cid-group"));
+        assert!(!args.iter().any(|value| value == "--open-dingtalk-id"));
+        assert!(args.iter().any(|value| value == "--ai-tag=false"));
     }
 }

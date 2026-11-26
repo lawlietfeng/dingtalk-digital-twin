@@ -17,6 +17,7 @@ use clap::Parser;
 use risk_store::RiskRuleStore;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -34,7 +35,9 @@ use twin_tasks::{FileTaskStore, ProposalDraft, TaskStore, TaskStoreError};
 
 use model::{ModelConfig, ModelConfigStore};
 use observations::{Observation, ObservationStore};
-use persona::{ConversationProfile, GlobalPersona, PersonaStore};
+use persona::{
+    ConversationProfile, GlobalPersona, PersonaBootstrap, PersonaBootstrapStore, PersonaStore,
+};
 use settings::{Settings, SettingsStore};
 
 #[derive(Debug, Parser)]
@@ -74,6 +77,7 @@ struct AppState {
     settings: Arc<SettingsStore>,
     observations: Arc<ObservationStore>,
     persona: Arc<PersonaStore>,
+    persona_bootstrap: Arc<PersonaBootstrapStore>,
     tasks: Arc<FileTaskStore>,
     risk: Arc<RiskRuleStore>,
     workspace_root: PathBuf,
@@ -1359,7 +1363,12 @@ async fn reply_task(
         .and_then(|value| value.as_str())
         .unwrap_or("")
         .to_string();
-    if target.is_empty() || conversation_id.is_empty() || message_id.is_empty() {
+    let is_group = task
+        .metadata
+        .get("conversation_type")
+        .and_then(|value| value.as_str())
+        == Some("group");
+    if conversation_id.is_empty() || message_id.is_empty() || (!is_group && target.is_empty()) {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "TASK_CONTEXT_MISSING",
@@ -1412,9 +1421,12 @@ async fn reply_task(
     let idempotency_key = request
         .idempotency_key
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let sent_content = request.content.clone();
     match state
         .gateway
         .send_message(SendMessageRequest {
+            // 群消息必须回到原群会话，不能按发送人 ID 落到单聊。
+            conversation_id: is_group.then(|| conversation_id.clone()),
             target_open_dingtalk_id: target.clone(),
             content: request.content,
             idempotency_key,
@@ -1428,6 +1440,13 @@ async fn reply_task(
                 .tasks
                 .transition(&task_id, TaskState::AwaitingReview)
                 .map_err(task_error)?;
+            let mut metadata = task.metadata.clone();
+            metadata["reply_target"] = json!(if is_group { "group" } else { "direct" });
+            metadata["sent_content"] = json!(sent_content);
+            metadata["sent_at"] = json!(Utc::now());
+            if let Ok(updated) = state.tasks.update_metadata(&task_id, metadata) {
+                task = updated;
+            }
             if auto_verify {
                 task = state
                     .tasks
@@ -2513,6 +2532,582 @@ async fn update_conversation_profile(
         request_id: request_id(),
     }))
 }
+const PERSONA_BOOTSTRAP_MAX_CONVERSATIONS: usize = 20;
+const PERSONA_BOOTSTRAP_MESSAGES: u32 = 30;
+const PERSONA_BOOTSTRAP_BATCH: usize = 5;
+const PERSONA_BOOTSTRAP_WAIT_MINUTES: u64 = 30;
+
+#[derive(Debug, Clone)]
+struct PersonaChatSample {
+    conversation_id: String,
+    name: String,
+    kind: String,
+    transcript: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct GlobalPersonaDraft {
+    #[serde(default)]
+    tone: String,
+    #[serde(default)]
+    principles: String,
+    #[serde(default)]
+    boundaries: String,
+    #[serde(default)]
+    signature: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ConversationPersonaDraft {
+    #[serde(default)]
+    conversation_id: String,
+    #[serde(default)]
+    relationship: String,
+    #[serde(default)]
+    tone: String,
+    #[serde(default)]
+    notes: String,
+}
+
+fn clean_chat_text(raw: &str, limit: usize) -> String {
+    let mut output = String::new();
+    let mut count = 0usize;
+    let mut pending_space = false;
+    for character in raw.chars() {
+        let character = if character.is_whitespace() {
+            ' '
+        } else {
+            character
+        };
+        if character == ' ' {
+            pending_space = !output.is_empty();
+            continue;
+        }
+        if pending_space {
+            output.push(' ');
+            count += 1;
+            pending_space = false;
+        }
+        output.push(character);
+        count += 1;
+        if count >= limit {
+            break;
+        }
+    }
+    output.trim().to_string()
+}
+
+fn parse_model_json<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, String> {
+    let trimmed = raw.trim();
+    let start = trimmed
+        .char_indices()
+        .find(|(_, character)| *character == '{' || *character == '[')
+        .map(|(index, _)| index)
+        .ok_or_else(|| format!("模型没有返回 JSON：{trimmed}"))?;
+    let end = trimmed
+        .char_indices()
+        .rev()
+        .find(|(_, character)| *character == '}' || *character == ']')
+        .map(|(index, _)| index + 1)
+        .ok_or_else(|| format!("模型没有返回完整 JSON：{trimmed}"))?;
+    serde_json::from_str(&trimmed[start..end])
+        .map_err(|error| format!("解析模型 JSON 失败：{error}"))
+}
+
+fn normalize_relationship(raw: &str) -> String {
+    for value in ["领导", "同事", "跨团队", "客户", "朋友", "其他"] {
+        if raw.contains(value) {
+            return value.to_string();
+        }
+    }
+    "其他".to_string()
+}
+
+async fn wait_for_persona_prerequisites(state: &AppState) -> Result<String, String> {
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_secs(PERSONA_BOOTSTRAP_WAIT_MINUTES * 60);
+    loop {
+        let auth = state.dws.auth_status().await.ok();
+        let authenticated = auth
+            .as_ref()
+            .and_then(|value| value.get("authenticated").and_then(Value::as_bool))
+            .unwrap_or(false);
+        if authenticated && state.model.get().is_configured() {
+            return Ok(auth
+                .and_then(|value| {
+                    value
+                        .get("user_name")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
+                .unwrap_or_else(|| "我".to_string()));
+        }
+        let stage = if authenticated {
+            "等待模型配置"
+        } else {
+            "等待钉钉授权"
+        };
+        state
+            .persona_bootstrap
+            .set_stage(stage, 0, 0, 0)
+            .map_err(|error| error.to_string())?;
+        if tokio::time::Instant::now() >= deadline {
+            return Err("等待钉钉授权或模型配置超时".to_string());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    }
+}
+
+async fn load_persona_samples(
+    state: &AppState,
+    my_name: &str,
+) -> Result<(Vec<PersonaChatSample>, Vec<String>, u32), String> {
+    let conversations = state
+        .dws
+        .list_conversations()
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut chats = conversations
+        .get("chats")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    chats.retain(|chat| {
+        chat.get("openConversationId")
+            .and_then(Value::as_str)
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false)
+    });
+    chats.sort_by(|left, right| {
+        let left = left
+            .get("lastMsgCreateAt")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let right = right
+            .get("lastMsgCreateAt")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        right.cmp(left)
+    });
+    let selected: Vec<&Value> = chats
+        .iter()
+        .take(PERSONA_BOOTSTRAP_MAX_CONVERSATIONS)
+        .collect();
+    let total = selected.len() as u32;
+    if total == 0 {
+        return Err("没有读取到钉钉会话".to_string());
+    }
+
+    let mut samples = Vec::new();
+    let mut my_messages: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut message_count = 0u32;
+
+    for (index, chat) in selected.iter().enumerate() {
+        let conversation_id = chat
+            .get("openConversationId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let name = chat
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("未命名会话")
+            .to_string();
+        let kind = chat
+            .get("conversationType")
+            .and_then(Value::as_str)
+            .unwrap_or("group")
+            .to_string();
+        state
+            .persona_bootstrap
+            .set_stage(
+                &format!("读取最近聊天（{}/{}）", index + 1, total),
+                index as u32,
+                total,
+                message_count,
+            )
+            .map_err(|error| error.to_string())?;
+
+        let history = match state
+            .dws
+            .list_messages(&conversation_id, PERSONA_BOOTSTRAP_MESSAGES)
+            .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::warn!(conversation_id, error = %error, "persona bootstrap skip conversation");
+                continue;
+            }
+        };
+        let messages = history
+            .get("messages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut ordered: Vec<&Value> = messages.iter().collect();
+        ordered.reverse();
+        let mut lines = Vec::new();
+        for message in ordered {
+            let sender = message
+                .get("sender")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if sender.contains("小钉") || sender.contains("机器人") {
+                continue;
+            }
+            let text = clean_chat_text(
+                message.get("text").and_then(Value::as_str).unwrap_or(""),
+                180,
+            );
+            if text.is_empty() {
+                continue;
+            }
+            lines.push(format!("{sender}：{text}"));
+            message_count += 1;
+            if sender == my_name && seen.insert(text.clone()) && my_messages.len() < 240 {
+                my_messages.push(text);
+            }
+        }
+        if lines.len() >= 3 {
+            samples.push(PersonaChatSample {
+                conversation_id,
+                name,
+                kind,
+                transcript: lines.join("\n"),
+            });
+        }
+        state
+            .persona_bootstrap
+            .set_stage(
+                &format!("读取最近聊天（{}/{}）", index + 1, total),
+                (index + 1) as u32,
+                total,
+                message_count,
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok((samples, my_messages, message_count))
+}
+
+async fn generate_global_persona(
+    state: &AppState,
+    my_name: &str,
+    samples: &[PersonaChatSample],
+    my_messages: &[String],
+) -> Result<GlobalPersona, String> {
+    let style_corpus = if my_messages.is_empty() {
+        samples
+            .iter()
+            .take(6)
+            .map(|sample| sample.transcript.clone())
+            .collect::<Vec<_>>()
+            .join("\n---\n")
+    } else {
+        my_messages.join("\n")
+    };
+    let system = "你是组织沟通风格分析师。根据本人历史发言，提炼稳定、可执行的个人表达风格。只输出一个 JSON 对象，不要 Markdown 代码块，不要解释。";
+    let user = format!(
+        "本人姓名：{my_name}\n\n以下是本人最近的发言样本（每行一条）：\n{style_corpus}\n\n请输出：\n{{\"tone\":\"语气基线 1-3 句\",\"principles\":\"沟通原则 1-3 句\",\"boundaries\":\"不应替本人承诺或决定的事项 1-3 句\",\"signature\":\"常用表达或口头习惯，没有就留空\"}}\n\n要求：具体、克制，不臆造身份、职位和私人信息。"
+    );
+    state
+        .persona_bootstrap
+        .set_stage(
+            "生成全局人设",
+            samples.len() as u32,
+            samples.len() as u32,
+            0,
+        )
+        .map_err(|error| error.to_string())?;
+    let _permit = state
+        .draft_semaphore
+        .acquire()
+        .await
+        .map_err(|error| error.to_string())?;
+    let raw = model::complete(&state.model.get(), system, &user).await?;
+    let draft: GlobalPersonaDraft = parse_model_json(&raw)?;
+    Ok(GlobalPersona {
+        name: my_name.to_string(),
+        tone: if draft.tone.trim().is_empty() {
+            "自然、简洁，先给结论再补背景".to_string()
+        } else {
+            draft.tone.trim().to_string()
+        },
+        principles: if draft.principles.trim().is_empty() {
+            "务实、直接、对结果负责".to_string()
+        } else {
+            draft.principles.trim().to_string()
+        },
+        boundaries: if draft.boundaries.trim().is_empty() {
+            "不承诺时间、价格、金额和合同条款；不替本人做决定".to_string()
+        } else {
+            draft.boundaries.trim().to_string()
+        },
+        signature: draft.signature.trim().to_string(),
+        updated_at: Some(Utc::now()),
+    })
+}
+
+async fn generate_conversation_profiles(
+    state: &AppState,
+    samples: &[PersonaChatSample],
+    message_count: u32,
+) -> Vec<ConversationProfile> {
+    let system = "你是组织关系分析师。根据聊天片段判断本人与该会话对象的关系和沟通方式。只输出 JSON 数组，不要 Markdown 代码块，不要解释。relationship 只能取：领导、同事、跨团队、客户、朋友、其他。";
+    let mut profiles = Vec::new();
+    let batches = samples.chunks(PERSONA_BOOTSTRAP_BATCH).count();
+    for (batch_index, batch) in samples.chunks(PERSONA_BOOTSTRAP_BATCH).enumerate() {
+        let _ = state.persona_bootstrap.set_stage(
+            &format!("分析会话关系（{}/{}）", batch_index + 1, batches),
+            samples.len() as u32,
+            samples.len() as u32,
+            message_count,
+        );
+        let mut context = String::new();
+        for sample in batch {
+            let kind = if sample.kind == "direct" {
+                "单聊"
+            } else {
+                "群聊"
+            };
+            context.push_str(&format!(
+                "会话 ID：{}\n名称：{}\n类型：{}\n最近消息：\n{}\n\n",
+                sample.conversation_id, sample.name, kind, sample.transcript
+            ));
+        }
+        let user = format!(
+            "以下是需要分析的会话：\n{context}\n请输出 JSON 数组，每个会话一项：\n[{{\"conversation_id\":\"必须原样返回上面的会话 ID\",\"relationship\":\"关系\",\"tone\":\"本人适合的沟通语气\",\"notes\":\"1-2 句注意事项\"}}]"
+        );
+        let Ok(_permit) = state.draft_semaphore.acquire().await else {
+            continue;
+        };
+        let raw = match model::complete(&state.model.get(), system, &user).await {
+            Ok(raw) => raw,
+            Err(error) => {
+                tracing::warn!(error = %error, "persona bootstrap conversation batch failed");
+                continue;
+            }
+        };
+        let drafts: Vec<ConversationPersonaDraft> = match parse_model_json(&raw) {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::warn!(error = %error, "persona bootstrap conversation batch invalid");
+                continue;
+            }
+        };
+        for (position, draft) in drafts.into_iter().enumerate() {
+            let matched_id = if batch
+                .iter()
+                .any(|sample| sample.conversation_id == draft.conversation_id)
+            {
+                draft.conversation_id
+            } else if position < batch.len() {
+                batch[position].conversation_id.clone()
+            } else {
+                continue;
+            };
+            let matched = batch
+                .iter()
+                .find(|sample| sample.conversation_id == matched_id);
+            let Some(matched) = matched else {
+                continue;
+            };
+            profiles.push(ConversationProfile {
+                conversation_id: matched.conversation_id.clone(),
+                relationship: normalize_relationship(&draft.relationship),
+                tone: draft.tone.trim().to_string(),
+                notes: if draft.notes.trim().is_empty() {
+                    format!("{}：{}", matched.name, matched.kind)
+                } else {
+                    draft.notes.trim().to_string()
+                },
+                updated_at: Some(Utc::now()),
+            });
+        }
+    }
+    profiles
+}
+
+async fn run_persona_bootstrap_job(
+    state: &AppState,
+) -> Result<(GlobalPersona, Vec<ConversationProfile>, u32), String> {
+    let my_name = wait_for_persona_prerequisites(state).await?;
+    let (samples, my_messages, message_count) = load_persona_samples(state, &my_name).await?;
+    if samples.is_empty() {
+        return Err("没有读取到可用于分析的聊天记录".to_string());
+    }
+    let global = generate_global_persona(state, &my_name, &samples, &my_messages).await?;
+    let profiles = generate_conversation_profiles(state, &samples, message_count).await;
+    Ok((global, profiles, message_count))
+}
+
+fn spawn_persona_bootstrap(state: AppState) {
+    tokio::spawn(async move {
+        match state.persona_bootstrap.try_begin("准备读取聊天记录") {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(error = %error, "persona bootstrap state failed");
+                return;
+            }
+        }
+        let _ = state.events.publish("persona.bootstrap.started", json!({}));
+        match run_persona_bootstrap_job(&state).await {
+            Ok((global, profiles, messages)) => {
+                let applied = if state.persona.global().is_empty() {
+                    state.persona.set_global(global.clone()).is_ok()
+                } else {
+                    false
+                };
+                for profile in &profiles {
+                    if state
+                        .persona
+                        .conversation(&profile.conversation_id)
+                        .is_none()
+                    {
+                        let _ = state
+                            .persona
+                            .set_conversation(&profile.conversation_id, profile.clone());
+                    }
+                }
+                match state
+                    .persona_bootstrap
+                    .finish(global, profiles, applied, messages)
+                {
+                    Ok(snapshot) => {
+                        let _ = state.events.publish(
+                            "persona.bootstrap.ready",
+                            json!({
+                                "applied": snapshot.applied,
+                                "conversations": snapshot.conversations.len(),
+                                "messages": snapshot.sampled_messages,
+                            }),
+                        );
+                    }
+                    Err(error) => {
+                        tracing::warn!(error = %error, "persona bootstrap persist failed")
+                    }
+                }
+            }
+            Err(error) => {
+                let _ = state.persona_bootstrap.fail(error.clone());
+                let _ = state
+                    .events
+                    .publish("persona.bootstrap.failed", json!({ "error": error }));
+            }
+        }
+    });
+}
+
+async fn get_persona_bootstrap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<PersonaBootstrap> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: state.persona_bootstrap.snapshot(),
+        request_id: request_id(),
+    }))
+}
+
+async fn start_persona_bootstrap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<serde_json::Value> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    if state.persona_bootstrap.snapshot().status == "running" {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "PERSONA_BOOTSTRAP_RUNNING",
+            "人设生成正在进行中",
+            false,
+        ));
+    }
+    spawn_persona_bootstrap(state);
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: json!({ "status": "started" }),
+        request_id: request_id(),
+    }))
+}
+
+async fn apply_persona_bootstrap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<PersonaBootstrap> {
+    if !authorized(&headers, &state.token) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "UNAUTHORIZED",
+            "invalid install token",
+            false,
+        ));
+    }
+    let snapshot = state.persona_bootstrap.snapshot();
+    if snapshot.status != "ready" {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "PERSONA_BOOTSTRAP_NOT_READY",
+            "人设草案尚未生成完成",
+            false,
+        ));
+    }
+    let Some(global) = snapshot.global.clone() else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "PERSONA_BOOTSTRAP_EMPTY",
+            "人设草案为空",
+            false,
+        ));
+    };
+    state.persona.set_global(global).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "PERSONA_SAVE_FAILED",
+            error,
+            false,
+        )
+    })?;
+    for profile in &snapshot.conversations {
+        let _ = state
+            .persona
+            .set_conversation(&profile.conversation_id, profile.clone());
+    }
+    state.persona_bootstrap.mark_applied().map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "PERSONA_BOOTSTRAP_SAVE_FAILED",
+            error,
+            false,
+        )
+    })?;
+    let _ = state.events.publish(
+        "persona.bootstrap.applied",
+        json!({ "conversations": snapshot.conversations.len() }),
+    );
+    Ok(Json(ApiResponse {
+        ok: true,
+        data: state.persona_bootstrap.snapshot(),
+        request_id: request_id(),
+    }))
+}
+
 #[derive(Debug, serde::Deserialize)]
 struct MediaQuery {
     token: Option<String>,
@@ -3432,6 +4027,14 @@ fn app(state: AppState) -> Router {
             get(get_conversation_profile).put(update_conversation_profile),
         )
         .route(
+            "/api/v1/persona/bootstrap",
+            get(get_persona_bootstrap).post(start_persona_bootstrap),
+        )
+        .route(
+            "/api/v1/persona/bootstrap/apply",
+            axum::routing::post(apply_persona_bootstrap),
+        )
+        .route(
             "/api/v1/memory/initialize",
             axum::routing::post(initialize_memory),
         )
@@ -3507,6 +4110,9 @@ async fn main() -> anyhow::Result<()> {
         args.data_dir.join("observations.json"),
     ));
     let persona = Arc::new(PersonaStore::open(args.data_dir.join("persona.json")));
+    let persona_bootstrap = Arc::new(PersonaBootstrapStore::open(
+        args.data_dir.join("persona_bootstrap.json"),
+    ));
     {
         let loaded = memory_snapshot.current();
         for node in loaded.nodes {
@@ -3526,6 +4132,7 @@ async fn main() -> anyhow::Result<()> {
         settings,
         observations,
         persona,
+        persona_bootstrap,
         tasks: Arc::new(
             FileTaskStore::open(args.data_dir.join("tasks.json"))
                 .map_err(|error| anyhow::anyhow!("failed to open task store: {error}"))?,
@@ -3537,6 +4144,11 @@ async fn main() -> anyhow::Result<()> {
         gateway,
         codex: CodexAdapter,
     };
+    // 首次使用且人设全空时，后台根据最近聊天记录自动生成，避免用户从空白开始。
+    let _ = state.persona_bootstrap.reset_interrupted();
+    if state.persona.global().is_empty() && state.persona_bootstrap.snapshot().status != "ready" {
+        spawn_persona_bootstrap(state.clone());
+    }
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     tracing::info!(bind = %args.bind, "twin-service started");
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
@@ -3652,5 +4264,26 @@ mod tests {
         headers.insert("authorization", "Bearer dev-token".parse().unwrap());
         assert!(authorized(&headers, "dev-token"));
         assert!(!authorized(&headers, "other"));
+    }
+
+    #[test]
+    fn chat_text_is_normalized_and_truncated() {
+        let text = clean_chat_text("  你好\n\n 世界\t！  ", 10);
+        assert_eq!(text, "你好 世界 ！");
+        assert_eq!(clean_chat_text("一二三四五六", 3), "一二三");
+    }
+
+    #[test]
+    fn model_json_accepts_fenced_output() {
+        let parsed: serde_json::Value =
+            parse_model_json("```json\n{\"tone\":\"简洁\"}\n```").unwrap();
+        assert_eq!(parsed["tone"], "简洁");
+    }
+
+    #[test]
+    fn relationship_is_normalized() {
+        assert_eq!(normalize_relationship("跨团队协作"), "跨团队");
+        assert_eq!(normalize_relationship("直属领导"), "领导");
+        assert_eq!(normalize_relationship("陌生人"), "其他");
     }
 }

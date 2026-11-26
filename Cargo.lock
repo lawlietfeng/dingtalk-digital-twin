@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "graph-db-poc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "grafeo",
@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "twin-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2058,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "twin-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2069,7 +2069,7 @@ dependencies = [
 
 [[package]]
 name = "twin-dws"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "thiserror",
@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "twin-events"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",
@@ -2089,7 +2089,7 @@ dependencies = [
 
 [[package]]
 name = "twin-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2100,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "twin-memory"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "grafeo",
@@ -2111,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "twin-risk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "twin-core",
@@ -2119,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "twin-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "twin-tasks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "serde",

@@ -1,8 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
 import { useToast } from '../hooks/toastContext';
+
+const DOWNLOADS_KEY = 'lawliet-tool-downloads';
+
+interface DownloadItem {
+  node: string;
+  filename: string;
+  at: string;
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -21,90 +29,90 @@ function extractDocText(result: unknown): string {
   return '';
 }
 
-function extractList(result: unknown, key: 'files' | 'bases'): Array<Record<string, unknown>> {
+function findDisplayName(value: unknown, depth = 0): string {
+  if (!value || depth > 3) return '';
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findDisplayName(item, depth + 1);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof value !== 'object') return '';
+  const record = value as Record<string, unknown>;
+  for (const key of ['title', 'name', 'fileName', 'docName']) {
+    if (typeof record[key] === 'string' && record[key].trim()) {
+      return record[key] as string;
+    }
+  }
+  for (const key of ['data', 'result']) {
+    const found = findDisplayName(record[key], depth + 1);
+    if (found) return found;
+  }
+  return '';
+}
+
+function extractFiles(result: unknown): Array<Record<string, unknown>> {
   const data = asRecord(asRecord(result).data);
-  const list = data[key];
-  return Array.isArray(list) ? (list as Array<Record<string, unknown>>) : [];
+  return Array.isArray(data.files) ? (data.files as Array<Record<string, unknown>>) : [];
+}
+
+function loadDownloads(): DownloadItem[] {
+  try {
+    const raw = window.localStorage.getItem(DOWNLOADS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as DownloadItem[]) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 export function Tools({ api }: { api: TwinApi }) {
   const toast = useToast();
-  const [docNode, setDocNode] = useState('');
-  const [docResult, setDocResult] = useState<unknown>(null);
-  const [docLoading, setDocLoading] = useState(false);
-  const [files, setFiles] = useState<Array<Record<string, unknown>>>([]);
-  const [fileLoading, setFileLoading] = useState(false);
-  const [bases, setBases] = useState<Array<Record<string, unknown>>>([]);
-  const [baseLoading, setBaseLoading] = useState(false);
-  const [docName, setDocName] = useState('');
-  const [docContent, setDocContent] = useState('');
-  const [docCreating, setDocCreating] = useState(false);
-  const [uploadPath, setUploadPath] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [baseId, setBaseId] = useState('');
-  const [tableId, setTableId] = useState('');
-  const [recordJson, setRecordJson] = useState('[]');
-  const [recordWriting, setRecordWriting] = useState(false);
-  const [updateNode, setUpdateNode] = useState('');
-  const [updateContent, setUpdateContent] = useState('');
-  const [updateMode, setUpdateMode] = useState<'append' | 'overwrite'>('append');
-  const [updatingDoc, setUpdatingDoc] = useState(false);
-  const [downloadNode, setDownloadNode] = useState('');
-  const [downloadName, setDownloadName] = useState('');
+  const [node, setNode] = useState('');
+  const [filename, setFilename] = useState('');
+  const [parsing, setParsing] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [downloadedFile, setDownloadedFile] = useState('');
-  const [recordUpdateJson, setRecordUpdateJson] = useState('[]');
-  const [recordDeleteIds, setRecordDeleteIds] = useState('');
-  const [recordOpsBusy, setRecordOpsBusy] = useState(false);
+  const [parsed, setParsed] = useState<unknown>(null);
+  const [probe, setProbe] = useState<{ ok: boolean; message: string } | null>(null);
+  const [downloads, setDownloads] = useState<DownloadItem[]>(loadDownloads);
 
-  async function readDoc() {
-    if (!docNode.trim() || docLoading) return;
-    setDocLoading(true);
+  useEffect(() => {
+    window.localStorage.setItem(DOWNLOADS_KEY, JSON.stringify(downloads.slice(0, 30)));
+  }, [downloads]);
+
+  const docText = extractDocText(parsed);
+
+  async function parseLink() {
+    const value = node.trim();
+    if (!value || parsing) return;
+    setParsing(true);
     try {
-      const result = await api.toolDoc(docNode.trim());
-      setDocResult(result);
-      toast('文档已读取。');
+      const result = await api.toolDoc(value);
+      setParsed(result);
+      const name = findDisplayName(result);
+      if (name && !filename.trim()) setFilename(name);
+      toast('链接已解析。');
     } catch (error) {
-      toast(error instanceof Error ? error.message : '读取文档失败');
+      setParsed(null);
+      toast(error instanceof Error ? error.message : '解析失败，可把钉盘文件 ID 直接填入后下载');
     } finally {
-      setDocLoading(false);
+      setParsing(false);
     }
   }
 
-  async function loadDrive() {
-    setFileLoading(true);
-    try {
-      const result = await api.toolDrive(20);
-      setFiles(extractList(result, 'files'));
-      toast('钉盘文件已刷新。');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '读取钉盘失败');
-    } finally {
-      setFileLoading(false);
-    }
-  }
-
-  async function updateDoc() {
-    if (!updateNode.trim() || updatingDoc) return;
-    setUpdatingDoc(true);
-    try {
-      await api.toolUpdateDoc({ node: updateNode.trim(), content: updateContent, mode: updateMode });
-      toast(updateMode === 'overwrite' ? '文档已覆盖更新。' : '内容已追加到文档。');
-      setUpdateContent('');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '更新文档失败');
-    } finally {
-      setUpdatingDoc(false);
-    }
-  }
-
-  async function downloadDrive() {
-    if (!downloadNode.trim() || !downloadName.trim() || downloading) return;
+  async function download() {
+    const value = node.trim();
+    const name = filename.trim();
+    if (!value || !name || downloading) return;
     setDownloading(true);
     try {
-      await api.toolDownloadDrive({ node: downloadNode.trim(), filename: downloadName.trim() });
-      setDownloadedFile(downloadName.trim());
-      toast('文件已下载到本地缓存。');
+      await api.toolDownloadDrive({ node: value, filename: name });
+      setDownloads((prev) => [
+        { node: value, filename: name, at: new Date().toISOString() },
+        ...prev.filter((item) => item.filename !== name),
+      ]);
+      toast(`已下载到本地缓存：${name}`);
     } catch (error) {
       toast(error instanceof Error ? error.message : '下载失败');
     } finally {
@@ -112,243 +120,109 @@ export function Tools({ api }: { api: TwinApi }) {
     }
   }
 
-  async function updateRecord() {
-    if (!baseId.trim() || !tableId.trim() || recordOpsBusy) return;
-    setRecordOpsBusy(true);
+  async function testDrive() {
     try {
-      const records = JSON.parse(recordUpdateJson);
-      await api.toolUpdateRecord({ base_id: baseId.trim(), table_id: tableId.trim(), records });
-      toast('记录已更新。');
+      const result = await api.toolDrive(5);
+      const files = extractFiles(result);
+      setProbe({ ok: true, message: `钉盘连接正常，读取到 ${files.length} 个文件。` });
     } catch (error) {
-      toast(error instanceof Error ? error.message : '更新记录失败');
-    } finally {
-      setRecordOpsBusy(false);
+      setProbe({
+        ok: false,
+        message: error instanceof Error ? error.message : '钉盘连接失败',
+      });
     }
   }
 
-  async function deleteRecord() {
-    if (!baseId.trim() || !tableId.trim() || !recordDeleteIds.trim() || recordOpsBusy) return;
-    setRecordOpsBusy(true);
-    try {
-      const ids = recordDeleteIds
-        .split(/[,，]/)
-        .map((item) => item.trim())
-        .filter(Boolean);
-      await api.toolDeleteRecord({ base_id: baseId.trim(), table_id: tableId.trim(), record_ids: ids });
-      toast('记录已删除。');
-      setRecordDeleteIds('');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '删除记录失败');
-    } finally {
-      setRecordOpsBusy(false);
-    }
+  function removeDownload(filename: string) {
+    setDownloads((prev) => prev.filter((item) => item.filename !== filename));
   }
-  async function createDoc() {
-    if (!docName.trim() || docCreating) return;
-    setDocCreating(true);
-    try {
-      const result = await api.toolCreateDoc({ name: docName.trim(), content: docContent });
-      toast('文档已创建。');
-      setDocResult(result);
-      setDocName('');
-      setDocContent('');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '创建文档失败');
-    } finally {
-      setDocCreating(false);
-    }
-  }
-
-  async function uploadDrive() {
-    if (!uploadPath.trim() || uploading) return;
-    setUploading(true);
-    try {
-      await api.toolUploadDrive({ file_path: uploadPath.trim() });
-      toast('文件已上传到钉盘。');
-      setUploadPath('');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '上传失败');
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function createRecord() {
-    if (!baseId.trim() || !tableId.trim() || recordWriting) return;
-    setRecordWriting(true);
-    try {
-      const records = JSON.parse(recordJson);
-      await api.toolCreateRecord({ base_id: baseId.trim(), table_id: tableId.trim(), records });
-      toast('记录已写入 AI 表格。');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '写入记录失败');
-    } finally {
-      setRecordWriting(false);
-    }
-  }
-  async function loadBases() {
-    setBaseLoading(true);
-    try {
-      const result = await api.toolAitableBases();
-      setBases(extractList(result, 'bases'));
-      toast('AI 表格已刷新。');
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '读取 AI 表格失败');
-    } finally {
-      setBaseLoading(false);
-    }
-  }
-
-  const docText = extractDocText(docResult);
 
   return (
     <div className="tools-grid stagger-in">
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2>文档</h2>
+            <h2>链接解析与下载</h2>
           </div>
-          <span className="badge neutral">只读</span>
+          <span className="badge neutral">Agent 负责写入与上传</span>
         </div>
-        <div className="tool-input-row">
+        <label className="field-label">
+          文档或钉盘链接
           <input
             className="field-input"
-            value={docNode}
-            placeholder="粘贴文档链接或 ID"
-            onChange={(event) => setDocNode(event.target.value)}
+            value={node}
+            placeholder="粘贴链接或文件 ID"
+            onChange={(event) => setNode(event.target.value)}
           />
-          <button className="button primary" type="button" onClick={readDoc} disabled={docLoading || !docNode.trim()}>
-            {docLoading ? '读取中…' : '读取'}
+        </label>
+        <label className="field-label">
+          保存文件名
+          <input
+            className="field-input"
+            value={filename}
+            placeholder="解析成功后会自动填入，可手动修改"
+            onChange={(event) => setFilename(event.target.value)}
+          />
+        </label>
+        <div className="tool-input-row tool-actions">
+          <button className="button" type="button" onClick={parseLink} disabled={parsing || !node.trim()}>
+            {parsing ? '解析中…' : '解析'}
+          </button>
+          <button
+            className="button primary"
+            type="button"
+            onClick={download}
+            disabled={downloading || !node.trim() || !filename.trim()}
+          >
+            {downloading ? '下载中…' : '下载到本地'}
           </button>
         </div>
-        {docResult ? (
+        {parsed ? (
           docText ? (
             <div className="markdown-body tool-result">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{docText}</ReactMarkdown>
             </div>
           ) : (
-            <pre className="json-view">{JSON.stringify(docResult, null, 2)}</pre>
+            <pre className="tool-json tool-result">{JSON.stringify(parsed, null, 2)}</pre>
           )
         ) : (
-          <div className="empty-state">粘贴文档链接后读取，内容以 Markdown 展示。</div>
+          <div className="empty-state">解析结果会显示在这里。文件会默认下载到本机媒体缓存目录。</div>
         )}
-        <div className="tool-write">
-          <div className="rail-section-title">新建文档</div>
-          <input className="field-input" value={docName} onChange={(event) => setDocName(event.target.value)} placeholder="文档标题" />
-          <textarea className="field-area" rows={4} value={docContent} onChange={(event) => setDocContent(event.target.value)} placeholder="Markdown 内容" />
-          <button className="button primary" type="button" onClick={createDoc} disabled={docCreating || !docName.trim()}>
-            {docCreating ? '创建中…' : '创建文档'}
-          </button>
-        </div>
-        <div className="tool-write">
-          <div className="rail-section-title">更新文档</div>
-          <input className="field-input" value={updateNode} onChange={(event) => setUpdateNode(event.target.value)} placeholder="文档链接或 ID" />
-          <textarea className="field-area" rows={4} value={updateContent} onChange={(event) => setUpdateContent(event.target.value)} placeholder="要写入的 Markdown 内容" />
-          <select className="field-select" value={updateMode} onChange={(event) => setUpdateMode(event.target.value as 'append' | 'overwrite')}>
-            <option value="append">追加到末尾</option>
-            <option value="overwrite">覆盖全文（破坏性）</option>
-          </select>
-          <button className="button primary" type="button" onClick={updateDoc} disabled={updatingDoc || !updateNode.trim()}>
-            {updatingDoc ? '更新中…' : updateMode === 'overwrite' ? '覆盖更新' : '追加内容'}
-          </button>
-        </div>
       </section>
 
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2>钉盘</h2>
+            <h2>最近下载</h2>
           </div>
-          <button className="button small" type="button" onClick={loadDrive} disabled={fileLoading}>
-            {fileLoading ? '读取中…' : '刷新'}
-          </button>
+          <span className="badge neutral">{downloads.length} 个</span>
         </div>
         <div className="tool-list">
-          {files.length === 0 ? (
-            <div className="empty-state">暂无文件，点刷新读取根目录。</div>
+          {downloads.length === 0 ? (
+            <div className="empty-state">还没有下载记录。</div>
           ) : (
-            files.map((file, index) => (
-              <div className="tool-row" key={String(file.dentryUuid ?? file.id ?? index)}>
-                <span className="tool-row-name">{String(file.name ?? file.fileName ?? '未命名')}</span>
-                <span className="tool-row-meta">{String(file.type ?? file.category ?? '文件')}</span>
+            downloads.map((item) => (
+              <div className="tool-row" key={`${item.filename}-${item.at}`}>
+                <span className="tool-row-name">{item.filename}</span>
+                <span className="tool-row-meta">
+                  <a href={api.mediaUrl(item.filename)} target="_blank" rel="noreferrer">
+                    打开
+                  </a>
+                  <button className="link-button" type="button" onClick={() => removeDownload(item.filename)}>
+                    移除
+                  </button>
+                </span>
               </div>
             ))
           )}
         </div>
-        <div className="tool-write">
-          <div className="rail-section-title">上传文件</div>
-          <input className="field-input" value={uploadPath} onChange={(event) => setUploadPath(event.target.value)} placeholder="本地文件绝对路径" />
-          <button className="button primary" type="button" onClick={uploadDrive} disabled={uploading || !uploadPath.trim()}>
-            {uploading ? '上传中…' : '上传到钉盘'}
+        <div className="tool-connect">
+          <button className="button small" type="button" onClick={testDrive}>
+            测试钉盘连接
           </button>
-        </div>
-        <div className="tool-write">
-          <div className="rail-section-title">下载文件</div>
-          <input className="field-input" value={downloadNode} onChange={(event) => setDownloadNode(event.target.value)} placeholder="文件 ID（dentryUuid）" />
-          <input className="field-input" value={downloadName} onChange={(event) => setDownloadName(event.target.value)} placeholder="保存文件名，例如 report.pdf" />
-          <button className="button primary" type="button" onClick={downloadDrive} disabled={downloading || !downloadNode.trim() || !downloadName.trim()}>
-            {downloading ? '下载中…' : '下载到本地'}
-          </button>
-          {downloadedFile ? (
-            <a className="button small" href={api.mediaUrl(downloadedFile)} target="_blank" rel="noreferrer">
-              打开 {downloadedFile}
-            </a>
+          {probe ? (
+            <span className={probe.ok ? 'tool-connect-ok' : 'tool-connect-error'}>{probe.message}</span>
           ) : null}
-        </div>
-      </section>
-
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2>AI 表格</h2>
-          </div>
-          <button className="button small" type="button" onClick={loadBases} disabled={baseLoading}>
-            {baseLoading ? '读取中…' : '刷新'}
-          </button>
-        </div>
-        <div className="tool-list">
-          {bases.length === 0 ? (
-            <div className="empty-state">暂未读取到 Base，点刷新。</div>
-          ) : (
-            bases.map((base, index) => {
-              const id = String(base.baseId ?? base.id ?? '');
-              return (
-                <a
-                  className="tool-row"
-                  key={id || index}
-                  href={`https://alidocs.dingtalk.com/i/nodes/${encodeURIComponent(id)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <span className="tool-row-name">{String(base.baseName ?? base.name ?? id)}</span>
-                  <span className="tool-row-meta">打开</span>
-                </a>
-              );
-            })
-          )}
-        </div>
-        <div className="tool-write">
-          <div className="rail-section-title">写记录</div>
-          <input className="field-input" value={baseId} onChange={(event) => setBaseId(event.target.value)} placeholder="Base ID" />
-          <input className="field-input" value={tableId} onChange={(event) => setTableId(event.target.value)} placeholder="Table ID" />
-          <textarea className="field-area" rows={4} value={recordJson} onChange={(event) => setRecordJson(event.target.value)} placeholder='[{"cells":{"字段名":"值"}}]' />
-          <button className="button primary" type="button" onClick={createRecord} disabled={recordWriting || !baseId.trim() || !tableId.trim()}>
-            {recordWriting ? '写入中…' : '写入记录'}
-          </button>
-        </div>
-        <div className="tool-write">
-          <div className="rail-section-title">更新记录</div>
-          <textarea className="field-area" rows={4} value={recordUpdateJson} onChange={(event) => setRecordUpdateJson(event.target.value)} placeholder='[{"recordId":"recXXX","cells":{"字段名":"新值"}}]' />
-          <button className="button primary" type="button" onClick={updateRecord} disabled={recordOpsBusy || !baseId.trim() || !tableId.trim()}>
-            {recordOpsBusy ? '处理中…' : '更新记录'}
-          </button>
-        </div>
-        <div className="tool-write">
-          <div className="rail-section-title">删除记录</div>
-          <input className="field-input" value={recordDeleteIds} onChange={(event) => setRecordDeleteIds(event.target.value)} placeholder="记录 ID，逗号分隔" />
-          <button className="button ghost" type="button" onClick={deleteRecord} disabled={recordOpsBusy || !baseId.trim() || !tableId.trim() || !recordDeleteIds.trim()}>
-            删除记录
-          </button>
         </div>
       </section>
     </div>

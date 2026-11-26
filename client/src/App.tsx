@@ -66,6 +66,29 @@ function Root() {
     return () => window.removeEventListener('lawliet-model-changed', handler);
   }, []);
 
+  const lastEventKey = useRef('');
+  useEffect(() => {
+    const latest = data.events[0];
+    if (!latest) return;
+    const key = `${latest.type}:${latest.at}`;
+    if (key === lastEventKey.current) return;
+    lastEventKey.current = key;
+    if (latest.type === 'persona.bootstrap.ready') {
+      const payload = latest.payload as
+        | { applied?: boolean; conversations?: number; messages?: number }
+        | null;
+      if (payload?.applied) {
+        toast(`已根据 ${payload.conversations ?? 0} 个会话自动生成人设，可在记忆 → 人设中检查。`);
+      } else {
+        toast('人设草案已生成，请到记忆 → 人设中确认。');
+      }
+    }
+    if (latest.type === 'persona.bootstrap.failed') {
+      const payload = latest.payload as { error?: string } | null;
+      toast(`人设生成失败：${payload?.error ?? '未知错误'}`);
+    }
+  }, [data.events, toast]);
+
   useEffect(() => {
     if (!IS_TAURI) return;
     let alive = true;

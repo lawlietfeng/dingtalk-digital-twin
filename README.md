@@ -152,6 +152,7 @@ release 版不会出现额外的 `app.exe` 控制台窗口。
 - [v0.2 任务看板](docs/07-task-board.md)
 - [关系模型 v2](docs/08-relationship-model.md)
 - [客户端动效方案](ui/ANIMATION_PLAN.md)
+- [macOS 开发交接](docs/10-mac-handoff.md)
 
 ## 许可
 

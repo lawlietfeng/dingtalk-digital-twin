@@ -72,6 +72,18 @@ pub enum DeliverableType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Deliverable {
+    pub deliverable_id: Id,
+    pub task_id: Id,
+    pub deliverable_type: DeliverableType,
+    pub version: u32,
+    pub status: String,
+    pub summary: String,
+    pub location: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub task_id: Id,
     pub title: String,
@@ -82,6 +94,10 @@ pub struct Task {
     pub requester_id: Id,
     pub owner_id: Id,
     pub metadata: serde_json::Value,
+    #[serde(default)]
+    pub deliverables: Vec<Deliverable>,
+    #[serde(default)]
+    pub evidence: Vec<Evidence>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -106,6 +122,8 @@ impl Task {
             requester_id: requester_id.into(),
             owner_id: owner_id.into(),
             metadata: serde_json::json!({}),
+            deliverables: Vec::new(),
+            evidence: Vec::new(),
             created_at: now,
             updated_at: now,
         }

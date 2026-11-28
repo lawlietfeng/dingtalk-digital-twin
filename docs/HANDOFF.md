@@ -1,7 +1,11 @@
 # 项目交接（压缩版）
 
-更新时间：2026-11-26
-当前状态：首个可用版本已通过真实群聊验收
+更新时间：2026-11-26 19:40
+当前状态：v0.2 自用功能已完成；45 项自动验证通过；剩余为模块拆分和统一回读
+
+## 实施计划
+
+详细任务拆分见 `docs/07-task-board.md`；工作包总览见 `docs/06-implementation-plan.md`。
 
 ## 目标
 
@@ -14,13 +18,46 @@
 - 服务端：Rust（Axum）
 - 记忆：Grafeo 图数据库 + 本地快照
 - Agent：Codex Adapter
-- DWS：v1.0.69，已真实授权
+- DWS：v1.0.70，已真实授权并完成升级
 - 版本：0.1.1
-- 当前提交：`c721d0e`
+- 当前代码基线：`cef4efc`；v0.2 改动未提交
+- 工作区状态：v0.2 功能、测试和文档改动未提交
+- 安装包构建提交：`c721d0e`
 - 安装包：`client/src-tauri/target/release/bundle/nsis/Lawliet Digital Twin_0.1.1_x64-setup.exe`
-- SHA256：`B60568FC395443B913D75D964F49D209B9A479FDABBF0D260488772BEBDAF98B`
+- SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071`
+- 构建时间：2026-11-26 23:52
 
 ## 已完成
+
+### v0.2 本轮实现
+
+- 多企业账号单活切换，数据按 `corpId:userId` 隔离
+- DWS 监听 24 小时历史补偿、30 天消息去重和指数退避
+- 模型配置全局共享，启动恢复上次活跃企业
+- 右上角头像菜单：切换企业、登录新企业、设备码登录、退出、删除数据
+- 退出登录保留本地数据，跨企业显示待确认数量
+- 工具页 DWS 版本检查、升级、只读烟测和回滚
+- DWS 从 `1.0.69` 升级到 `1.0.70`
+- WebSocket 事件字段统一为 `type/event_id/occurred_at/data`
+- 写操作审批、参数哈希、10 分钟有效期、一次性使用
+- 审计日志记录审批和执行结果
+- 日程、待办读取和基础写入接入
+- 交付物、证据和验收门禁接入
+- Agent JSONL 流式事件、取消、超时和 diff / 测试证据
+- 密码短语加密备份、永久保留、恢复和手动删除
+- 从聊天学习记忆候选、确认、忽略、关系/上下文/路径查询、Q1-Q10 查询、冲突处理和手动删除
+- 30 分钟限时完全访问授权、自动到期和撤销
+- Tauri CSP 已收紧，安装令牌使用 DPAPI 保护
+- Agent 只读工具网关：任务级令牌、9 个只读工具、写工具返回 `AGENT_TOOL_NOT_ALLOWED`
+- Agent 令牌绑定任务、工具范围和 65 分钟有效期，任务结束立即撤销
+- Agent 子进程清理 DWS 环境变量和 PATH；直接调用 `dws` 被 shim 拦截
+- DWS CLI 任务在派发前被拒绝（`AGENT_DWS_TASK_FORBIDDEN`），Agent 提示词包含硬性约束
+- 主人选择不创建低权限系统账户，接受 Agent 同用户运行的残余风险
+- 模拟 Codex 输出 `dws` 命令事件时，任务返回 `AGENT_DWS_CLI_FORBIDDEN`，审计记录 `agent.dws_cli` 和 `agent.guard`
+- 取消、超时和越权拦截使用 `taskkill /T` 终止整棵进程树
+- 主人令牌不能冒充 Agent 令牌（自动验证）
+- 未签名 release 构建脚本和 manifest 已生成；构建失败会中止
+- 第二账号切换和换机恢复加密备份已由主人验收（2026-11-26）
 
 ### 消息与任务
 - 单聊 / 全部群 / @我 三路监听，失败自动重连
@@ -72,6 +109,7 @@
 - 读取消息不改变已读；确认发送时才标记已读
 - 不上传遥测；数据全部本地
 - 任务、记忆、人设、设置、观察、风险规则全部持久化
+- 个人数据默认永久保留，不自动删除
 
 ## 数据位置
 
@@ -88,6 +126,8 @@
 - `model.json`
 
 媒体默认：项目内 `work/media`；上传中转：`work/outbox`
+
+v0.2 计划：账号数据迁移到按 `corpId:userId` 隔离的目录；`install-token` 和 `model.json` 保持全局。
 
 ## 本轮修复
 
@@ -119,21 +159,47 @@
 - 低风险自动验收：完成
 - 主人确认：消息已出现在群里，单聊没有收到
 
-## 后续待办
+## 后续任务
 
-以下不阻塞当前自用版本：
+按 `docs/07-task-board.md` 执行：
 
-1. 代码签名与公开分发
-2. 自动更新与失败回滚
-3. DWS 授权过期后的引导与重连体验
-4. 飞书接入
-5. 审批能力
-6. 开发宿主机的隔离工作区/完全访问模式完善
-7. 记忆冲突周报与长期演化策略
+1. `T-01` `twin-service/main.rs` 模块拆分（P0）
+2. `T-04` 写工具统一回读与幂等（P1）
+5. `T-05` Q1-Q10 真实数据校准（P1）
+6. `T-06` Prompt injection 红队（P1）
+7. `T-07` 客户端时间线 / 证据 / 空态补齐（P2）
+8. `T-08` 主题工作室（P2）
+9. 外部验收：第二账号、换机恢复已由主人验收；日程 / 待办真实写入暂缓；代码签名仍阻塞公开发布
+
+已确认需求：
+
+- 工具页增加 DWS 版本检查、升级、烟测和回滚
+- 右上角用户图标 hover 切换企业、登录新企业、退出企业
+- 多企业采用单活切换，数据按 `corpId:userId` 隔离
+- 个人数据永久保留，不自动删除
+
+## 文档对齐
+
+2026-11-26 已对齐：
+
+- `README.md` 版本号、页面数量和安装包版本
+- `DEVELOPMENT.md` 当前能力和限制
+- `docs/01-project-structure.md` 当前实现状态
+- `docs/03-scope-and-decisions.md` 决策状态
+- `docs/04-core-memory-queries.md` 实现状态说明
+- `docs/05-development-blockers.md` 阻塞项和优先级
+- `docs/architecture/README.md`
+- `docs/architecture/00-system-overview.md`
+- `docs/contracts/01-local-api.md`
+- `docs/contracts/03-tool-gateway.md`
+- 其余契约增加“目标契约 / 当前实现状态”说明
+- `docs/06-implementation-plan.md`
+- `docs/07-task-board.md`
 
 ## 验证记录
 
-- `cargo fmt` / `cargo clippy -D warnings` / `cargo test` 全过
+- `cargo fmt` / `cargo clippy -D warnings` / `cargo test` 全过（46 项测试）
+- `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\verify-v02.ps1` 通过 45 项
 - `npm run build` 通过
 - NSIS 安装包构建通过
 - 人设自动生成端到端实测通过（真实模型 + 真实聊天记录）

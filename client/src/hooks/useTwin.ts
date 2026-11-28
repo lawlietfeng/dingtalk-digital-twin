@@ -97,11 +97,11 @@ export function useTwin(api: TwinApi | null) {
       socket.onmessage = (event) => {
         try {
           const envelope = JSON.parse(event.data) as EventEnvelope;
-          if (!envelope?.event_type) return;
+          if (!envelope?.type) return;
           setData((prev) => ({
             ...prev,
             events: [
-              { type: envelope.event_type, at: envelope.occurred_at, payload: envelope.payload },
+              { type: envelope.type, at: envelope.occurred_at, payload: envelope.data },
               ...prev.events,
             ].slice(0, 200),
           }));

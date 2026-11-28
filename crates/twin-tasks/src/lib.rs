@@ -62,6 +62,7 @@ pub trait TaskStore: Send + Sync {
     fn list(&self) -> Result<Vec<Task>, TaskStoreError>;
     fn transition(&self, task_id: &str, next: TaskState) -> Result<Task, TaskStoreError>;
     fn update_metadata(&self, task_id: &str, metadata: Value) -> Result<Task, TaskStoreError>;
+    fn save(&self, task: Task) -> Result<Task, TaskStoreError>;
     fn remove(&self, task_id: &str) -> Result<(), TaskStoreError>;
 }
 
@@ -135,6 +136,15 @@ impl TaskStore for InMemoryTaskStore {
         task.metadata = metadata;
         task.updated_at = chrono::Utc::now();
         Ok(task.clone())
+    }
+
+    fn save(&self, mut task: Task) -> Result<Task, TaskStoreError> {
+        task.updated_at = chrono::Utc::now();
+        self.tasks
+            .write()
+            .map_err(|_| TaskStoreError::LockPoisoned)?
+            .insert(task.task_id.clone(), task.clone());
+        Ok(task)
     }
 
     fn remove(&self, task_id: &str) -> Result<(), TaskStoreError> {
@@ -290,6 +300,17 @@ impl TaskStore for FileTaskStore {
             return Err(error);
         }
         Ok(updated)
+    }
+
+    fn save(&self, mut task: Task) -> Result<Task, TaskStoreError> {
+        task.updated_at = chrono::Utc::now();
+        let mut tasks = self
+            .tasks
+            .write()
+            .map_err(|_| TaskStoreError::LockPoisoned)?;
+        tasks.insert(task.task_id.clone(), task.clone());
+        self.persist(&tasks)?;
+        Ok(task)
     }
 
     fn remove(&self, task_id: &str) -> Result<(), TaskStoreError> {

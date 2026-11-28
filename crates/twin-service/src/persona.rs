@@ -42,6 +42,24 @@ pub struct ConversationProfile {
     pub tone: String,
     #[serde(default)]
     pub notes: String,
+    /// 来源：manual / ai；旧数据为空时按手工处理。
+    #[serde(default)]
+    pub source: String,
+    /// AI 生成时间；手工编辑时为空。
+    #[serde(default)]
+    pub generated_at: Option<DateTime<Utc>>,
+    /// 实际参与分析的可分析消息数。
+    #[serde(default)]
+    pub message_count: u32,
+    /// 实际尝试的批次数。
+    #[serde(default)]
+    pub batch_count: u32,
+    /// 覆盖范围：complete / partial。
+    #[serde(default)]
+    pub coverage: String,
+    /// 生成所用模型。
+    #[serde(default)]
+    pub model: String,
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
 }
@@ -346,5 +364,16 @@ mod tests {
         assert!(finished.applied);
         assert_eq!(finished.conversations.len(), 1);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn old_conversation_profile_json_still_deserializes() {
+        let profile: ConversationProfile = serde_json::from_str(
+            r#"{"conversation_id":"c1","relationship":"同事","tone":"","notes":""}"#,
+        )
+        .unwrap();
+        assert_eq!(profile.conversation_id, "c1");
+        assert!(profile.source.is_empty());
+        assert_eq!(profile.message_count, 0);
     }
 }

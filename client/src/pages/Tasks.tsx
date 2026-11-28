@@ -1,8 +1,37 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  ArrowRight,
+  Ban,
+  BellOff,
+  Bot,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ChevronRight,
+  CircleAlert,
+  ClipboardCheck,
+  Eye,
+  FileCheck2,
+  ImageOff,
+  Inbox,
+  LoaderCircle,
+  MessageSquare,
+  Paperclip,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  X,
+  XCircle,
+} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
-import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type Observation, type RiskLevel, type Task, type TaskState } from '../lib/types';
+import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type Observation, type RiskLevel, type Task, type TaskMessage, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
 import { useToast } from '../hooks/toastContext';
 
@@ -16,14 +45,32 @@ interface TasksProps {
 
 type Filter = 'all' | TaskState | 'observations';
 
-const FILTERS: Array<{ key: Filter; label: string; match: (task: Task) => boolean }> = [
-  { key: 'all', label: '全部', match: () => true },
-  { key: 'awaiting_owner', label: '待确认', match: (task) => task.state === 'awaiting_owner' },
-  { key: 'running', label: '执行中', match: (task) => task.state === 'running' || task.state === 'queued' },
-  { key: 'awaiting_review', label: '待验收', match: (task) => task.state === 'awaiting_review' },
-  { key: 'completed', label: '已完成', match: (task) => task.state === 'completed' },
-  { key: 'observations', label: '观察', match: () => false },
+const FILTERS: Array<{ key: Filter; label: string; match: (task: Task) => boolean; icon: ReactNode }> = [
+  { key: 'all', label: '全部', match: () => true, icon: <Inbox size={13} strokeWidth={1.8} /> },
+  { key: 'awaiting_owner', label: '待确认', match: (task) => task.state === 'awaiting_owner', icon: <CircleAlert size={13} strokeWidth={1.8} /> },
+  { key: 'running', label: '执行中', match: (task) => task.state === 'running' || task.state === 'queued', icon: <LoaderCircle size={13} strokeWidth={1.8} /> },
+  { key: 'awaiting_review', label: '待验收', match: (task) => task.state === 'awaiting_review', icon: <ClipboardCheck size={13} strokeWidth={1.8} /> },
+  { key: 'completed', label: '已完成', match: (task) => task.state === 'completed', icon: <CheckCircle2 size={13} strokeWidth={1.8} /> },
+  { key: 'observations', label: '观察', match: () => false, icon: <Eye size={13} strokeWidth={1.8} /> },
 ];
+
+const TASK_SIDEBAR_KEY = 'lawliet-task-sidebar-width';
+const THREAD_PAGE_SIZE = 20;
+const TASK_SIDEBAR_DEFAULT = 300;
+const TASK_SIDEBAR_MIN = 240;
+const TASK_SIDEBAR_MAX = 400;
+
+function clampTaskSidebar(value: number): number {
+  return Math.min(TASK_SIDEBAR_MAX, Math.max(TASK_SIDEBAR_MIN, Math.round(value)));
+}
+
+function stateIcon(state: TaskState): ReactNode {
+  if (state === 'completed') return <CheckCircle2 size={14} strokeWidth={2} />;
+  if (state === 'running' || state === 'queued') return <LoaderCircle size={14} strokeWidth={2} />;
+  if (state === 'awaiting_review') return <ClipboardCheck size={14} strokeWidth={2} />;
+  if (state === 'failed' || state === 'canceled') return <XCircle size={14} strokeWidth={2} />;
+  return <CircleAlert size={14} strokeWidth={2} />;
+}
 
 function badgeClass(task: Task): string {
   if (task.state === 'completed') return 'sage';
@@ -59,19 +106,286 @@ function replyContext(task: Task) {
   return null;
 }
 
+function taskConversation(task: Task | null): { id: string; name: string } | null {
+  if (!task) return null;
+  const id = task.metadata?.conversation_id;
+  if (typeof id !== 'string' || !id) return null;
+  const name = task.metadata?.conversation_name;
+  return {
+    id,
+    name: typeof name === 'string' && name.trim() ? name : displayTaskSender(task),
+  };
+}
+function mergeTaskMessages(incoming: TaskMessage[], previous: TaskMessage[]): TaskMessage[] {
+  const seen = new Set<string>();
+  return [...incoming, ...previous].filter((message) => {
+    if (!message.message_id) return true;
+    if (seen.has(message.message_id)) return false;
+    seen.add(message.message_id);
+    return true;
+  });
+}
+
+function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Task; refreshKey: number }) {
+  const conversationId =
+    typeof task.metadata?.conversation_id === 'string' ? task.metadata.conversation_id : '';
+  const messageCount = Number(task.metadata?.message_count ?? 0);
+  const [messages, setMessages] = useState<TaskMessage[]>([]);
+  const [loading, setLoading] = useState(Boolean(conversationId));
+  const [error, setError] = useState('');
+  const [hasMore, setHasMore] = useState(false);
+  const [cached, setCached] = useState(false);
+  const [warning, setWarning] = useState('');
+  const nextToken = useRef<string | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const pendingScroll = useRef<'bottom' | { height: number; top: number } | null>(null);
+  const requestSeq = useRef(0);
+
+  const load = useCallback(
+    async (mode: 'replace' | 'more', force = false) => {
+      if (!conversationId) return;
+      const seq = ++requestSeq.current;
+      if (mode === 'more') {
+        const element = listRef.current;
+        pendingScroll.current = element ? { height: element.scrollHeight, top: element.scrollTop } : null;
+      } else {
+        pendingScroll.current = 'bottom';
+      }
+      setLoading(true);
+      setError('');
+      try {
+        const page = await api.taskMessages(
+          task.task_id,
+          THREAD_PAGE_SIZE,
+          mode === 'more' ? (nextToken.current ?? undefined) : undefined,
+          mode === 'replace' && force,
+        );
+        if (seq !== requestSeq.current) return;
+        setMessages((previous) =>
+          mode === 'more' ? mergeTaskMessages(page.messages, previous) : page.messages,
+        );
+        setHasMore(page.has_more);
+        setCached(page.cached);
+        setWarning(page.warning ?? '');
+        nextToken.current = page.next_page_token;
+      } catch (reason) {
+        if (seq !== requestSeq.current) return;
+        pendingScroll.current = null;
+        setError(reason instanceof Error ? reason.message : '聊天记录读取失败');
+      } finally {
+        if (seq === requestSeq.current) setLoading(false);
+      }
+    },
+    [api, conversationId, task.task_id],
+  );
+
+  const lastMessageCount = useRef(messageCount);
+  const lastRefreshKey = useRef(refreshKey);
+  const hasLoaded = useRef(false);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    if (!hasLoaded.current) {
+      hasLoaded.current = true;
+      void load('replace', false);
+      return;
+    }
+    if (lastMessageCount.current === messageCount && lastRefreshKey.current === refreshKey) {
+      return;
+    }
+    lastMessageCount.current = messageCount;
+    lastRefreshKey.current = refreshKey;
+    void load('replace', true);
+  }, [conversationId, load, messageCount, refreshKey]);
+
+  useLayoutEffect(() => {
+    const element = listRef.current;
+    const pending = pendingScroll.current;
+    if (!element || !pending) return;
+    if (pending === 'bottom') {
+      element.scrollTop = element.scrollHeight;
+    } else {
+      element.scrollTop = element.scrollHeight - pending.height + pending.top;
+    }
+    pendingScroll.current = null;
+  }, [messages]);
+
+  return (
+    <div className="detail-block detail-message detail-conversation">
+      <div className="conversation-head">
+        <h3>
+          <MessageSquare size={15} strokeWidth={1.8} />
+          对话记录
+          {messages.length > 0 ? <span className="badge neutral">{messages.length} 条</span> : null}
+          {cached ? <span className="badge neutral">本地缓存</span> : null}
+        </h3>
+        <button
+          className="button small ghost"
+          type="button"
+          disabled={loading}
+          onClick={() => void load('replace', true)}
+          aria-label="刷新聊天记录"
+          title="刷新聊天记录"
+        >
+          <RefreshCw className={loading ? 'spin' : ''} size={13} strokeWidth={1.8} />
+          刷新
+        </button>
+      </div>
+
+      {error ? (
+        <div className="conversation-error" role="status">
+          <CircleAlert size={14} strokeWidth={1.8} />
+          <span>{error}</span>
+          <button className="button small" type="button" disabled={loading} onClick={() => void load('replace', true)}>
+            重试
+          </button>
+        </div>
+      ) : null}
+
+      {warning ? (
+        <div className="conversation-warning" role="status">
+          <CircleAlert size={13} strokeWidth={1.8} />
+          <span>{warning}</span>
+        </div>
+      ) : null}
+
+      {hasMore ? (
+        <button
+          className="button small ghost conversation-more"
+          type="button"
+          disabled={loading}
+          onClick={() => void load('more')}
+        >
+          {loading ? <LoaderCircle className="spin" size={13} strokeWidth={1.8} /> : null}
+          加载更早消息
+        </button>
+      ) : null}
+
+      <div className="conversation-list" ref={listRef} aria-label="聊天记录">
+        {loading && messages.length === 0 ? (
+          <div className="conversation-loading">
+            <LoaderCircle className="spin" size={14} strokeWidth={1.8} />
+            读取聊天记录…
+          </div>
+        ) : null}
+        {!loading && messages.length === 0 && !error ? (
+          <div className="inline-empty">
+            <MessageSquare size={14} strokeWidth={1.7} />
+            暂无聊天记录
+          </div>
+        ) : null}
+        {messages.map((message, index) => (
+          <div
+            className={`conversation-row${message.is_self ? ' self' : ''}${message.is_trigger ? ' trigger' : ''}`}
+            key={message.message_id || `${message.sender}-${message.time}-${index}`}
+          >
+            <div className="conversation-meta">
+              <span className="conversation-sender">{message.is_self ? '我' : message.sender || '未知'}</span>
+              {message.via_ai ? <span className="badge blue" title="由数字分身发送">分身</span> : null}
+              {message.is_trigger ? <span className="badge neutral">触发任务</span> : null}
+              <time className="conversation-time">{formatTime(message.time)}</time>
+            </div>
+            <div className="conversation-bubble">
+              {(message.display_text ?? message.text) ? (
+                <div className="conversation-bubble-text">{message.display_text ?? message.text}</div>
+              ) : null}
+              {message.images?.length ? (
+                <div className="conversation-images">
+                  {message.images.map((image, imageIndex) => (
+                    <figure
+                      className="conversation-image"
+                      key={`${image.file ?? image.remote_url ?? 'image'}-${imageIndex}`}
+                    >
+                      {image.file ? (
+                        <a
+                          href={api.mediaUrl(image.file)}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={image.alt || '打开图片'}
+                        >
+                          <img
+                            src={api.mediaUrl(image.file)}
+                            alt={image.alt || '聊天图片'}
+                            loading="lazy"
+                          />
+                        </a>
+                      ) : (
+                        <div className="conversation-image-error" title={image.error ?? '图片加载失败'}>
+                          <ImageOff size={14} strokeWidth={1.8} />
+                          <span>图片加载失败</span>
+                          {image.remote_url ? (
+                            <a href={image.remote_url} target="_blank" rel="noreferrer">
+                              打开原图
+                            </a>
+                          ) : null}
+                        </div>
+                      )}
+                    </figure>
+                  ))}
+                </div>
+              ) : null}
+              {!(message.display_text ?? message.text) && !message.images?.length ? (
+                <div className="conversation-bubble-text">（非文本消息）</div>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProps) {
   const toast = useToast();
   const [filter, setFilter] = useState<Filter>('awaiting_owner');
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [noisePrompt, setNoisePrompt] = useState<{ conversationId: string; conversationName: string; taskCount: number } | null>(null);
+  const [noising, setNoising] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [executePrompt, setExecutePrompt] = useState('');
   const [sandbox, setSandbox] = useState<'read_only' | 'workspace_write' | 'danger_full_access'>('workspace_write');
   const [dangerOpen, setDangerOpen] = useState(false);
   const [drafting, setDrafting] = useState(false);
-  const [draftMeta, setDraftMeta] = useState<{ model: string; contextMessages: number; styleSamples: number } | null>(null);
+  const [draftMeta, setDraftMeta] = useState<{ model: string; contextMessages: number; styleSamples: number; relationshipContext: string } | null>(null);
+  const [feedbackVerdict, setFeedbackVerdict] = useState<'like' | 'not_like' | null>(null);
+  const [threadRefreshKey, setThreadRefreshKey] = useState(0);
   const [observations, setObservations] = useState<Observation[]>([]);
   const [obsLoading, setObsLoading] = useState(false);
+  const [query, setQuery] = useState('');
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const stored = Number(window.localStorage.getItem(TASK_SIDEBAR_KEY));
+    return Number.isFinite(stored) && stored > 0 ? clampTaskSidebar(stored) : TASK_SIDEBAR_DEFAULT;
+  });
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  const sidebarDrag = useRef<{ startX: number; startWidth: number } | null>(null);
+  const sidebarWidthRef = useRef(sidebarWidth);
+
+  function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
+    sidebarDrag.current = { startX: event.clientX, startWidth: sidebarWidth };
+    setResizingSidebar(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function moveSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!sidebarDrag.current) return;
+    const next = clampTaskSidebar(sidebarDrag.current.startWidth + event.clientX - sidebarDrag.current.startX);
+    sidebarWidthRef.current = next;
+    setSidebarWidth(next);
+  }
+
+  function endSidebarResize() {
+    if (!sidebarDrag.current) return;
+    sidebarDrag.current = null;
+    setResizingSidebar(false);
+    window.localStorage.setItem(TASK_SIDEBAR_KEY, String(sidebarWidthRef.current));
+  }
+
+  function resetSidebarWidth() {
+    sidebarWidthRef.current = TASK_SIDEBAR_DEFAULT;
+    setSidebarWidth(TASK_SIDEBAR_DEFAULT);
+    window.localStorage.setItem(TASK_SIDEBAR_KEY, String(TASK_SIDEBAR_DEFAULT));
+  }
 
   const loadObservations = useCallback(async () => {
     setObsLoading(true);
@@ -90,10 +404,14 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
 
   const filtered = useMemo(() => {
     const entry = FILTERS.find((item) => item.key === filter) ?? FILTERS[0];
-    return tasks.filter(entry.match);
-  }, [tasks, filter]);
+    const matched = tasks.filter(entry.match);
+    const needle = query.trim().toLowerCase();
+    if (!needle) return matched;
+    return matched.filter((task) => `${task.title} ${displayTaskSender(task)}`.toLowerCase().includes(needle));
+  }, [tasks, filter, query]);
 
   const selected = useMemo(() => tasks.find((task) => task.task_id === selectedId) ?? filtered[0] ?? null, [tasks, filtered, selectedId]);
+  const selectedConversation = taskConversation(selected);
 
   useEffect(() => {
     if (!selectedId && filtered[0]) onSelect(filtered[0].task_id);
@@ -103,6 +421,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     const draft = selected?.metadata?.draft;
     setReplyText(typeof draft === 'string' ? draft : '');
     setDraftMeta(null);
+    setFeedbackVerdict(null);
     setExecutePrompt(selected ? `${selected.objective}` : '');
   }, [selected?.task_id, selected?.metadata?.draft]);
 
@@ -116,6 +435,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
           model: String(selected.metadata?.draft_model ?? ''),
           contextMessages: Number(selected.metadata?.draft_context_messages ?? 0),
           styleSamples: Number(selected.metadata?.draft_style_samples ?? 0),
+          relationshipContext: String(selected.metadata?.draft_relationship_context ?? ''),
         }
       : null;
   const shownDraftMeta = draftMeta ?? autoDraftMeta;
@@ -144,6 +464,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
         model: result.model,
         contextMessages: result.contextMessages,
         styleSamples: result.styleSamples,
+        relationshipContext: result.relationshipContext ?? 'global',
       });
       toast(`草稿已生成：${result.contextMessages} 条上下文，${result.styleSamples} 条语气样本。`);
     } catch (error) {
@@ -159,11 +480,27 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
       const result = await api.reply(selected.task_id, replyText.trim());
       toast(result.autoVerified ? '已发送并回读，低风险任务已自动验收。' : '已发送并回读，任务进入待验收。');
       setReplyText('');
+      setThreadRefreshKey((value) => value + 1);
       onRefresh();
     } catch (error) {
       toast(error instanceof Error ? error.message : '发送失败');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function sendFeedback(verdict: 'like' | 'not_like') {
+    if (!selected) return;
+    try {
+      await api.relationshipFeedback(
+        selected.task_id,
+        verdict,
+        typeof selected.metadata?.sent_content === 'string' ? selected.metadata.sent_content : undefined,
+      );
+      setFeedbackVerdict(verdict);
+      toast(verdict === 'like' ? '已记录：这条像我。' : '已记录：这条不像我。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '反馈保存失败');
     }
   }
 
@@ -186,6 +523,33 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
       toast(error instanceof Error ? error.message : '忽略失败');
     }
   }
+  function openNoisePrompt(conversationId: string, conversationName: string) {
+    const taskCount = tasks.filter(
+      (task) =>
+        task.metadata?.conversation_id === conversationId &&
+        ['proposed', 'awaiting_owner', 'queued'].includes(task.state),
+    ).length;
+    setNoisePrompt({ conversationId, conversationName, taskCount });
+  }
+
+  async function ignoreConversation() {
+    if (!noisePrompt || noising) return;
+    setNoising(true);
+    try {
+      const result = await api.addNoiseRule({
+        conversation_id: noisePrompt.conversationId,
+        conversation_name: noisePrompt.conversationName,
+      });
+      toast(`已忽略此对话，清理 ${result.removed_tasks} 条任务、${result.ignored_observations} 条观察。`);
+      setNoisePrompt(null);
+      await loadObservations();
+      onRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '忽略会话失败');
+    } finally {
+      setNoising(false);
+    }
+  }
   async function execute() {
     if (!selected || !executePrompt.trim() || busy) return;
     setBusy(true);
@@ -202,41 +566,51 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
 
   return (
     <>
-      <div className="page-toolbar stagger-in">
-        <div className="tabs">
-          {FILTERS.map((item) => {
-            const count = tasks.filter(item.match).length;
-            return (
-              <button
-                key={item.key}
-                className={`tab${filter === item.key ? ' active' : ''}`}
-                type="button"
-                onClick={() => setFilter(item.key)}
-              >
-                {item.label} {count}
+      <div
+        className={`task-layout${resizingSidebar ? ' resizing' : ''}`}
+        style={{ '--task-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
+      >
+        <section className="panel task-queue stagger-in">
+          <div className="queue-head">
+            <div className="queue-title">
+              <div className="queue-title-main">
+                <Inbox size={14} strokeWidth={1.8} />
+                <h2>{filter === 'observations' ? '观察' : '任务队列'}</h2>
+                <span className="queue-count">{filter === 'observations' ? observations.length : filtered.length}</span>
+              </div>
+              <button className="icon-btn task-queue-add" type="button" title="新建任务" aria-label="新建任务" onClick={() => setCreateOpen(true)}>
+                <Plus size={15} strokeWidth={1.9} />
               </button>
-            );
-          })}
-        </div>
-        <button className="button small" type="button" onClick={() => setCreateOpen(true)}>
-          新建任务
-        </button>
-      </div>
-
-      <div className="task-layout">
-        <section className="panel stagger-in">
-          <div className="panel-header">
-            <div>
-              <h2>任务队列</h2>
             </div>
-            <span className="badge neutral">共 {filter === 'observations' ? observations.length : filtered.length} 条</span>
+            {filter !== 'observations' ? (
+              <label className="queue-search">
+                <Search size={13} strokeWidth={1.8} />
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务" aria-label="搜索任务" />
+              </label>
+            ) : null}
+            <div className="queue-filters">
+              {FILTERS.map((item) => {
+                const count = tasks.filter(item.match).length;
+                return (
+                  <button
+                    key={item.key}
+                    className={`queue-filter${filter === item.key ? ' active' : ''}`}
+                    type="button"
+                    onClick={() => setFilter(item.key)}
+                  >
+                    {item.label}
+                    <span>{count}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="task-list">
             {filter === 'observations' ? (
               obsLoading ? (
-                <div className="empty-state">读取观察…</div>
+                <div className="empty-state compact">读取观察…</div>
               ) : observations.length === 0 ? (
-                <div className="empty-state">暂无观察项。群聊里与你相关但没有直接找你的消息会出现在这里。</div>
+                <div className="empty-state compact">暂无观察项</div>
               ) : (
                 observations.map((obs) => (
                   <article className="observation-card" key={obs.id}>
@@ -249,53 +623,87 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                     <div className="observation-content">{obs.content}</div>
                     <div className="detail-actions">
                       <button className="button small primary" type="button" onClick={() => promoteObservation(obs.id)}>
+                        <ArrowRight size={13} strokeWidth={2} />
                         转为任务
                       </button>
                       <button className="button small" type="button" onClick={() => dismissObservation(obs.id)}>
+                        <X size={13} strokeWidth={2} />
                         忽略
+                      </button>
+                      <button
+                        className="button small ghost"
+                        type="button"
+                        onClick={() => openNoisePrompt(obs.conversation_id, obs.conversation_name || obs.sender)}
+                      >
+                        <BellOff size={13} strokeWidth={2} />
+                        忽略此对话
                       </button>
                     </div>
                   </article>
                 ))
               )
             ) : filtered.length === 0 ? (
-              <div className="empty-state">这个筛选下暂无任务。收到钉钉消息后，需要你确认的事项会出现在这里。</div>
+              <div className="empty-state compact">
+                <Inbox size={17} strokeWidth={1.7} />
+                <span>{query.trim() ? '没有匹配的任务' : '暂无任务'}</span>
+              </div>
             ) : (
               filtered.map((task) => (
                 <button
                   key={task.task_id}
-                  className={`task-row${selected?.task_id === task.task_id ? ' active' : ''}`}
+                  className={`task-row state-${task.state}${selected?.task_id === task.task_id ? ' active' : ''}`}
                   type="button"
                   onClick={() => onSelect(task.task_id)}
                 >
-                  <span>
-                    <span className="task-title">{task.title}</span>
+                  <span className="task-row-icon">{stateIcon(task.state)}</span>
+                  <span className="task-row-main">
+                    <span className="task-title" title={task.title}>{task.title}</span>
                     <span className="task-meta">
-                      {displayTaskSender(task)} · {DELIVERABLE_LABEL[task.deliverable_type]} · {formatTime(task.updated_at)}
+                      {displayTaskSender(task)} · {formatTime(task.updated_at)}
                     </span>
                   </span>
-                  <span className="task-side">
-                    {task.metadata?.draft_status === 'ready' ? <span className="badge sage">草稿</span> : null}
+                  <span className="task-row-side">
+                    {task.metadata?.draft_status === 'ready' ? (
+                      <span className="task-draft-dot" title="AI 草稿已就绪" aria-label="AI 草稿已就绪" />
+                    ) : null}
                     <span className={`badge ${badgeClass(task)}`}>{TASK_STATE_LABEL[task.state]}</span>
-                    <span className="task-meta">{RISK_LABEL[task.risk_level]}</span>
                   </span>
+                  <ChevronRight className="row-chevron" size={13} strokeWidth={1.8} />
                 </button>
               ))
             )}
           </div>
         </section>
 
+        <div
+          className="task-sidebar-resize"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整任务队列宽度"
+          title="拖动调整宽度，双击恢复默认"
+          onPointerDown={startSidebarResize}
+          onPointerMove={moveSidebarResize}
+          onPointerUp={endSidebarResize}
+          onPointerCancel={endSidebarResize}
+          onDoubleClick={resetSidebarWidth}
+        />
+
         <aside className="panel task-detail stagger-in">
           {!selected ? (
             <div className="empty-state">选择左侧任务查看详情。</div>
           ) : (
             <>
+              <div className="detail-scroll">
               <div className="detail-head">
                 <div>
-                  <div className="meta-id">{selected.task_id}</div>
+                  <div className="detail-kicker">
+                    <span className={`detail-state state-${selected.state}`}>{stateIcon(selected.state)}</span>
+                    <span>{TASK_STATE_LABEL[selected.state]}</span>
+                    <span className="detail-separator">·</span>
+                    <span>{formatTime(selected.updated_at)}</span>
+                  </div>
                   <h2>{selected.title}</h2>
                 </div>
-                <span className={`badge ${badgeClass(selected)}`}>{TASK_STATE_LABEL[selected.state]}</span>
               </div>
 
               <div className="detail-meta">
@@ -317,44 +725,73 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 </div>
               </div>
 
-              <div className="detail-block">
+              <div className="detail-block detail-objective">
                 <h3>目标</h3>
                 <div className="markdown-body">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={selectedConversation ? { img: () => null } : undefined}
+                  >
                     {selected.objective || '未填写目标。'}
                   </ReactMarkdown>
                 </div>
               </div>
 
-              {typeof selected.metadata?.last_message === 'string' &&
-              selected.metadata.last_message !== selected.objective &&
-              Number(selected.metadata?.message_count ?? 0) > 1 ? (
-                <div className="detail-block">
-                  <h3>
-                    最新消息 <span className="badge neutral">{String(selected.metadata.message_count)} 条</span>
-                  </h3>
-                  <div className="markdown-body">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {String(selected.metadata.last_message)}
-                    </ReactMarkdown>
-                  </div>
+              {taskConversation(selected) ? (
+                <ConversationThread
+                  key={selected.task_id}
+                  api={api}
+                  task={selected}
+                  refreshKey={threadRefreshKey}
+                />
+              ) : null}
+
+              <div className={`risk-strip risk-${selected.risk_level}`}>
+                <ShieldCheck size={15} strokeWidth={1.8} />
+                <span>{RISK_LABEL[selected.risk_level]}</span>
+                <span className="risk-note">
+                  {selected.risk_level === 'l0' || selected.risk_level === 'l1'
+                    ? '可执行'
+                    : selected.risk_level === 'l2'
+                      ? '发送前确认'
+                      : '仅由你处理'}
+                </span>
+              </div>
+
+              {(selected.deliverables?.length ?? 0) > 0 ||
+              (selected.evidence?.length ?? 0) > 0 ||
+              selected.state === 'awaiting_review' ||
+              selected.state === 'completed' ? (
+                <div className="detail-block detail-evidence">
+                  <h3><FileCheck2 size={15} strokeWidth={1.8} />交付物与证据</h3>
+                  {(selected.deliverables?.length ?? 0) === 0 && (selected.evidence?.length ?? 0) === 0 ? (
+                    <div className="inline-empty"><Paperclip size={14} strokeWidth={1.7} />暂无交付物或证据</div>
+                  ) : (
+                    <div className="evidence-list">
+                      {(selected.deliverables ?? []).map((item) => (
+                        <div className="evidence-row" key={item.deliverable_id}>
+                          <span className="badge blue">交付物 v{item.version}</span>
+                          <span>{item.summary || item.deliverable_type}</span>
+                          <span className="draft-meta">{item.status}</span>
+                        </div>
+                      ))}
+                      {(selected.evidence ?? []).map((item) => (
+                        <div className="evidence-row" key={item.evidence_id}>
+                          <span className="badge sage">证据</span>
+                          <span>{item.summary}</span>
+                          <span className="draft-meta">{item.kind} · {item.source}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : null}
 
-              <div className="detail-block risk-block">
-                <h3>风险与边界</h3>
-                <p>
-                  {selected.risk_level === 'l0' || selected.risk_level === 'l1'
-                    ? '低风险：按策略执行，结果进入待验收。'
-                    : selected.risk_level === 'l2'
-                      ? '中风险：发送或写入前必须由你确认。'
-                      : '高风险：不会自动对外执行，必须由你本人接手。'}
-                </p>
-              </div>
-
-              {typeof selected.metadata?.media_path === 'string' && selected.metadata.media_path ? (
-                <div className="detail-block">
-                  <h3>附件</h3>
+              {typeof selected.metadata?.media_path === 'string' &&
+              selected.metadata.media_path &&
+              !(selected.metadata?.media_type === 'image' && taskConversation(selected)) ? (
+                <div className="detail-block detail-attachment">
+                  <h3><Paperclip size={15} strokeWidth={1.8} />附件</h3>
                   {selected.metadata.media_type === 'image' ? (
                     <img
                       className="task-media"
@@ -369,6 +806,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                       target="_blank"
                       rel="noreferrer"
                     >
+                      <Paperclip size={13} strokeWidth={1.8} />
                       打开附件
                     </a>
                   )}
@@ -386,9 +824,15 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 </div>
               ) : null}
               {replyContext(selected) && selected.state !== 'completed' && selected.state !== 'canceled' && selected.state !== 'failed' ? (
-                <div className="detail-block">
-                  <h3>代我回复</h3>
-                  <p>发送前会先标记已读；低风险任务发送成功后自动验收。对方看到的是你本人。</p>
+                <div className="detail-block composer-block">
+                  <h3><Send size={15} strokeWidth={1.8} />代我回复</h3>
+                  <div className="composer-flow" aria-label="发送流程">
+                    <span><CheckCheck size={13} strokeWidth={1.8} />标记已读</span>
+                    <ArrowRight size={12} strokeWidth={1.8} />
+                    <span><Send size={13} strokeWidth={1.8} />以你身份发送</span>
+                    <ArrowRight size={12} strokeWidth={1.8} />
+                    <span><RefreshCw size={13} strokeWidth={1.8} />回读结果</span>
+                  </div>
                   <textarea
                     className="field-area"
                     rows={4}
@@ -407,6 +851,15 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                       <span>{shownDraftMeta.model}</span>
                       <span>{shownDraftMeta.contextMessages} 条上下文</span>
                       <span>{shownDraftMeta.styleSamples} 条语气样本</span>
+                      {shownDraftMeta.relationshipContext ? (
+                        <span>
+                          {shownDraftMeta.relationshipContext === 'global'
+                            ? '全局关系'
+                            : shownDraftMeta.relationshipContext.startsWith('group:')
+                              ? '群内关系'
+                              : shownDraftMeta.relationshipContext}
+                        </span>
+                      ) : null}
                     </div>
                   ) : null}
                   {draftStatus === 'failed' ? (
@@ -417,17 +870,40 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   ) : null}
                   <div className="detail-actions">
                     <button className="button" type="button" disabled={drafting} onClick={generateDraft}>
+                      {drafting ? <LoaderCircle className="spin" size={14} strokeWidth={2} /> : <Sparkles size={14} strokeWidth={1.8} />}
                       {drafting ? '生成中…' : shownDraftMeta ? '重新生成' : '生成草稿'}
                     </button>
                     <button className="button primary" type="button" disabled={busy || !replyText.trim()} onClick={sendReply}>
+                      <Send size={14} strokeWidth={1.8} />
                       发送并回读
                     </button>
                   </div>
+                  {typeof selected.metadata?.sent_content === 'string' ? (
+                    <div className="feedback-row">
+                      <span>这条回复像我吗？</span>
+                      <div className="feedback-buttons">
+                        <button
+                          className={`button small${feedbackVerdict === 'like' ? ' primary' : ''}`}
+                          type="button"
+                          onClick={() => void sendFeedback('like')}
+                        >
+                          像
+                        </button>
+                        <button
+                          className={`button small${feedbackVerdict === 'not_like' ? ' primary' : ''}`}
+                          type="button"
+                          onClick={() => void sendFeedback('not_like')}
+                        >
+                          不像
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
               {selected.state === 'completed' && selected.metadata?.auto_verified === true ? (
-                <div className="detail-actions">
+                <div className="detail-actions detail-reopen-actions">
                   <button
                     className="button ghost"
                     type="button"
@@ -445,14 +921,14 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                       }
                     }}
                   >
+                    <RotateCcw size={14} strokeWidth={1.8} />
                     撤销验收
                   </button>
                 </div>
               ) : null}
               {selected.deliverable_type !== 'message_draft' && selected.state !== 'completed' && selected.state !== 'canceled' ? (
-                <div className="detail-block">
-                  <h3>交给 Agent 执行</h3>
-                  <p>默认在隔离工作区执行。完全访问是高级选项，需要二次确认。</p>
+                <div className="detail-block detail-agent-block">
+                  <h3><Bot size={15} strokeWidth={1.8} />交给 Agent 执行</h3>
                   <textarea
                     className="field-area"
                     rows={4}
@@ -479,48 +955,68 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   </div>
                   <div className="detail-actions">
                     <button className="button primary" type="button" disabled={busy || !executePrompt.trim()} onClick={execute}>
+                      <Play size={14} strokeWidth={2} />
                       开始执行
                     </button>
                   </div>
                 </div>
               ) : null}
+              </div>
 
-              <div className="detail-actions">
+              <div className="detail-actions detail-footer-actions">
                 {selected.state === 'awaiting_owner' ? (
                   <>
                     <button className="button primary" type="button" disabled={busy} onClick={() => run('approve')}>
+                      <Check size={14} strokeWidth={2} />
                       批准并排队
                     </button>
                     <button className="button" type="button" disabled={busy} onClick={() => run('reject')}>
+                      <X size={14} strokeWidth={2} />
                       拒绝
                     </button>
                   </>
                 ) : null}
                 {selected.state === 'queued' ? (
                   <button className="button primary" type="button" disabled={busy} onClick={() => run('start')}>
+                    <Play size={14} strokeWidth={2} />
                     开始执行
                   </button>
                 ) : null}
                 {selected.state === 'running' ? (
                   <button className="button primary" type="button" disabled={busy} onClick={() => run('submit')}>
+                    <ClipboardCheck size={14} strokeWidth={2} />
                     提交验收
                   </button>
                 ) : null}
                 {selected.state === 'awaiting_review' ? (
                   <>
                     <button className="button primary" type="button" disabled={busy} onClick={() => run('verify')}>
+                      <Check size={14} strokeWidth={2} />
                       验收通过
                     </button>
                     <button className="button" type="button" disabled={busy} onClick={() => run('reject')}>
+                      <Ban size={14} strokeWidth={2} />
                       驳回
                     </button>
                   </>
                 ) : null}
                 {(selected.state === 'proposed' || selected.state === 'queued' || selected.state === 'running') && (
                   <button className="button ghost" type="button" disabled={busy} onClick={() => run('cancel')}>
+                    <Ban size={14} strokeWidth={2} />
                     取消任务
                   </button>
                 )}
+                {selectedConversation ? (
+                  <button
+                    className="button ghost"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => openNoisePrompt(selectedConversation.id, selectedConversation.name)}
+                  >
+                    <BellOff size={14} strokeWidth={1.8} />
+                    不再处理此对话
+                  </button>
+                ) : null}
               </div>
             </>
           )}
@@ -549,6 +1045,24 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
         }}
       >
         <p>完全访问允许 Agent 读取任意目录并执行系统命令。它只对当前任务生效，任务结束后自动收回。</p>
+      </Modal>
+
+      <Modal
+        open={noisePrompt !== null}
+        title="不再处理此对话"
+        confirmLabel="确认忽略"
+        busy={noising}
+        onCancel={() => setNoisePrompt(null)}
+        onConfirm={ignoreConversation}
+      >
+        {noisePrompt ? (
+          <>
+            <p>将忽略「{noisePrompt.conversationName}」。</p>
+            <p>该对话后续消息不再进入任务或观察，包括 @我。</p>
+            <p>会同时清理 {noisePrompt.taskCount} 条未开始任务。</p>
+            <p>之后可在 审计 → 已忽略的对话 恢复。</p>
+          </>
+        ) : null}
       </Modal>
     </>
   );

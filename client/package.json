@@ -11,12 +11,16 @@
     "desktop:debug": "npm run sidecar:debug && npm run build && npx tauri build --debug",
     "desktop:release": "npm run sidecar:release && npm run build && npx tauri build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop:dev": "npx tauri dev",
+    "dev:hot": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/dev-hot.ps1",
+    "verify:graph": "node --experimental-strip-types scripts/verify-graph-scene.mjs"
   },
   "dependencies": {
     "@antv/g6": "^5.1.1",
     "@tauri-apps/api": "^2.12.5",
     "animejs": "^4.5.0",
+    "lucide-react": "^1.81.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

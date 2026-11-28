@@ -7,12 +7,13 @@ import { useTheme } from './hooks/useTheme';
 import { useTwin } from './hooks/useTwin';
 import { TwinApi } from './lib/api';
 import { revealPage } from './lib/motion';
-import type { Connection } from './lib/types';
+import type { BootstrapInfo, Connection, LoginResult, ProfileSummary } from './lib/types';
 import { Agents } from './pages/Agents';
 import { Audit } from './pages/Audit';
 import { Connect } from './pages/Connect';
 import { Dashboard } from './pages/Dashboard';
 import { Memory } from './pages/Memory';
+import { ProfileSetup } from './pages/ProfileSetup';
 import { Tasks } from './pages/Tasks';
 import { Tools } from './pages/Tools';
 
@@ -45,6 +46,10 @@ function Root() {
   const { theme, toggle } = useTheme();
   const [connection, setConnection] = useState<Connection | null>(loadConnection);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
+  const [activeProfile, setActiveProfile] = useState<string | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
   const [page, setPage] = useState<PageKey>('dashboard');
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
@@ -65,6 +70,47 @@ function Root() {
     window.addEventListener('lawliet-model-changed', handler);
     return () => window.removeEventListener('lawliet-model-changed', handler);
   }, []);
+
+  const refreshProfiles = useCallback(async () => {
+    if (!IS_TAURI) return;
+    try {
+      const list = await invoke<ProfileSummary[]>('profiles_list');
+      setProfiles(list);
+      setProfileError(null);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  const applyBootstrap = useCallback(async (info: BootstrapInfo) => {
+    setActiveProfile(info.profile);
+    if (info.needsProfile || !info.profile) {
+      setConnection(null);
+      setResolving(false);
+      return;
+    }
+    const candidate: Connection = { baseUrl: info.baseUrl, token: info.token };
+    const probe = new TwinApi(candidate.baseUrl, candidate.token);
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      try {
+        await probe.health();
+        setConnection(candidate);
+        setResolving(false);
+        return;
+      } catch {
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+      }
+    }
+    setConnectError('本地服务启动超时，请检查 38080 端口是否被占用。');
+    setResolving(false);
+  }, []);
+
+  const reloadBootstrap = useCallback(async () => {
+    if (!IS_TAURI) return;
+    const info = await invoke<BootstrapInfo>('bootstrap');
+    await applyBootstrap(info);
+    await refreshProfiles();
+  }, [applyBootstrap, refreshProfiles]);
 
   const lastEventKey = useRef('');
   useEffect(() => {
@@ -92,30 +138,16 @@ function Root() {
   useEffect(() => {
     if (!IS_TAURI) return;
     let alive = true;
+    void refreshProfiles();
     const run = async () => {
       try {
-        const info = await invoke<{ base_url: string; token: string }>('bootstrap');
-        const candidate: Connection = { baseUrl: info.base_url, token: info.token };
-        const probe = new TwinApi(candidate.baseUrl, candidate.token);
-        for (let attempt = 0; attempt < 24; attempt += 1) {
-          if (!alive) return;
-          try {
-            await probe.health();
-            if (!alive) return;
-            setConnection(candidate);
-            setResolving(false);
-            return;
-          } catch {
-            await new Promise((resolve) => window.setTimeout(resolve, 500));
-          }
-        }
-        if (alive) {
-          setConnectError('本地服务启动超时，请检查 38080 端口是否被占用。');
-          setResolving(false);
-        }
+        const info = await invoke<BootstrapInfo>('bootstrap');
+        if (!alive) return;
+        await applyBootstrap(info);
+        await refreshProfiles();
       } catch (error) {
         if (alive) {
-          setConnectError(error instanceof Error ? error.message : '无法启动本地服务');
+          setProfileError(error instanceof Error ? error.message : String(error));
           setResolving(false);
         }
       }
@@ -124,7 +156,7 @@ function Root() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [applyBootstrap, refreshProfiles]);
 
   const pendingCount = data.tasks.filter((task) => task.state === 'awaiting_owner').length;
 
@@ -139,6 +171,7 @@ function Root() {
     }
     lastPending.current = pendingCount;
   }, [pendingCount]);
+
   useEffect(() => {
     const timer = window.setTimeout(() => revealPage(pageRef.current), 40);
     return () => window.clearTimeout(timer);
@@ -148,6 +181,83 @@ function Root() {
     setSelectedTask(taskId);
     setPage('tasks');
   }, []);
+
+  async function switchProfile(profile: string) {
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      const info = await invoke<BootstrapInfo>('profiles_switch', { profile });
+      await applyBootstrap(info);
+      await refreshProfiles();
+      setPage('dashboard');
+      setSelectedTask(null);
+      toast('已切换企业。');
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function loginProfile(device: boolean) {
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      const result = await invoke<LoginResult>('profiles_login', { device });
+      setProfiles(result.profiles);
+      if (result.currentProfile) {
+        await reloadBootstrap();
+        setPage('dashboard');
+        setSelectedTask(null);
+        toast('登录成功，已切换到新企业。');
+      }
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function logoutProfile(profile: string) {
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      const list = await invoke<ProfileSummary[]>('profiles_logout', { profile });
+      setProfiles(list);
+      setConnection(null);
+      setActiveProfile(null);
+      window.localStorage.removeItem(CONNECTION_KEY);
+      toast('已退出该企业，本地数据仍保留。');
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function deleteProfile(profile: string) {
+    const target = profiles.find((item) => item.profile === profile);
+    const name = target ? `${target.corpName} / ${target.userName}` : profile;
+    if (!window.confirm(`确认删除 ${name} 的本地数据？该操作不可撤销，但不会删除钉钉账号本身。`)) {
+      return;
+    }
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      await invoke('profiles_delete_data', { profile, confirm: true });
+      if (profile === activeProfile) {
+        setConnection(null);
+        setActiveProfile(null);
+        window.localStorage.removeItem(CONNECTION_KEY);
+      }
+      await refreshProfiles();
+      toast('本地数据已删除。');
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setProfileBusy(false);
+    }
+  }
 
   if (resolving) {
     return (
@@ -163,7 +273,7 @@ function Root() {
             </div>
           </div>
           <h1>正在启动本地服务</h1>
-          <p className="connect-copy">首次启动会生成独立安装令牌，并在本机启动服务。通常只需要几秒。</p>
+          <p className="connect-copy">首次启动会生成独立安装令牌，并选择上次活跃企业。通常只需要几秒。</p>
           <div className="startup-bar">
             <span />
           </div>
@@ -173,6 +283,19 @@ function Root() {
   }
 
   if (!connection) {
+    if (IS_TAURI) {
+      return (
+        <ProfileSetup
+          profiles={profiles}
+          busy={profileBusy}
+          error={profileError || connectError}
+          onSwitch={(profile) => void switchProfile(profile)}
+          onLogin={(device) => void loginProfile(device)}
+          onDelete={(profile) => void deleteProfile(profile)}
+          onRefresh={() => void refreshProfiles()}
+        />
+      );
+    }
     return (
       <Connect
         initial={null}
@@ -187,13 +310,14 @@ function Root() {
 
   if (data.error && !data.status) {
     return (
-      <Connect
-        initial={connection}
+      <ProfileSetup
+        profiles={profiles}
+        busy={profileBusy}
         error={data.error}
-        onConnect={(next) => {
-          setConnectError(null);
-          setConnection(next);
-        }}
+        onSwitch={(profile) => void switchProfile(profile)}
+        onLogin={(device) => void loginProfile(device)}
+        onDelete={(profile) => void deleteProfile(profile)}
+        onRefresh={() => void refreshProfiles()}
       />
     );
   }
@@ -215,6 +339,14 @@ function Root() {
       liveLabel={data.connected ? '实时连接' : '连接中断'}
       dwsReady={Boolean(data.status?.dws.authenticated)}
       modelReady={Boolean(data.status?.model?.configured) || modelReady}
+      profiles={profiles}
+      activeProfile={activeProfile}
+      profileBusy={profileBusy}
+      onSwitchProfile={(profile) => void switchProfile(profile)}
+      onLoginProfile={(device) => void loginProfile(device)}
+      onLogoutProfile={(profile) => void logoutProfile(profile)}
+      onDeleteProfile={(profile) => void deleteProfile(profile)}
+      onRefreshProfiles={() => void refreshProfiles()}
     >
       {data.error ? (
         <div className="inline-warning">
@@ -223,7 +355,7 @@ function Root() {
         </div>
       ) : null}
 
-      <div ref={pageRef} key={page}>
+      <div ref={pageRef} key={page} className="page-body">
         {page === 'dashboard' ? <Dashboard data={data} onNavigate={setPage} onOpenTask={openTask} /> : null}
         {page === 'tasks' && api ? (
           <Tasks api={api} tasks={data.tasks} selectedId={selectedTask} onSelect={setSelectedTask} onRefresh={refresh} />
@@ -240,7 +372,7 @@ function Root() {
             onDisconnect={() => {
               window.localStorage.removeItem(CONNECTION_KEY);
               setConnection(null);
-              setConnectError(null);
+                      setConnectError(null);
             }}
           />
         ) : null}

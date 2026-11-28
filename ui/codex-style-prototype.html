@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
+<title>Lawliet · Codex 风格界面示例</title>
+<style>
+  :root {
+    --bg: #0b0b0b;
+    --rail: #080808;
+    --sidebar: #151515;
+    --panel: #181818;
+    --panel2: #1e1e1e;
+    --border: #292929;
+    --border2: #202020;
+    --text: #ededed;
+    --text2: #c6c6c6;
+    --muted: #929292;
+    --faint: #646464;
+    --blue: #73b7ef;
+    --blue-soft: rgba(115,183,239,.12);
+    --green: #70c89a;
+    --green-soft: rgba(112,200,154,.11);
+    --amber: #d6ad64;
+    --amber-soft: rgba(214,173,100,.11);
+    --sidebar-width: 286px;
+    --inspector-width: 304px;
+    --sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --mono: "Cascadia Code", Consolas, monospace;
+    --ease: cubic-bezier(.2,0,0,1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, textarea { font: inherit; }
+  button { color: inherit; }
+  button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid rgba(115,183,239,.6); outline-offset: 2px; }
+  ::selection { background: rgba(115,183,239,.28); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 99px; background: #383838; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: #505050; background-clip: padding-box; }
+  .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  svg.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+
+  .app-window { display: grid; height: 100vh; grid-template-rows: 38px minmax(0,1fr) 24px; background: var(--bg); }
+  .titlebar { -webkit-app-region: drag; display: flex; align-items: center; justify-content: space-between; min-width: 0; border-bottom: 1px solid var(--border2); background: #0c0c0c; user-select: none; }
+  .titlebar button, .menubar { -webkit-app-region: no-drag; }
+  .titlebar-left, .window-controls { display: flex; align-items: center; height: 100%; }
+  .titlebar-left { min-width: 0; }
+  .app-mark { width: 23px; height: 23px; margin: 0 10px 0 13px; display: grid; place-items: center; border-radius: 7px; background: linear-gradient(145deg,#1c7fc7,#1f9b91 58%,#6ab98e); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); font-size: 12px; font-weight: 700; }
+  .app-title { margin-right: 17px; color: var(--text2); font-size: 12px; font-weight: 600; }
+  .menubar { height: 100%; display: flex; gap: 1px; }
+  .menubar button { height: 28px; padding: 0 9px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 11.5px; cursor: default; }
+  .menubar button:hover { background: #202020; color: var(--text); }
+  .titlebar-center { flex: 1; text-align: center; color: #5f5f5f; font-size: 10.5px; }
+  .window-controls { margin-left: auto; }
+  .window-controls button { width: 46px; height: 100%; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); cursor: default; }
+  .window-controls button:hover { background: #242424; color: var(--text); }
+  .window-controls button.close:hover { background: #c42b1c; color: #fff; }
+  .window-controls .icon { width: 12px; height: 12px; stroke-width: 1.35; }
+
+  .app-body { display: grid; min-height: 0; grid-template-columns: 52px var(--sidebar-width) minmax(0,1fr) var(--inspector-width); transition: grid-template-columns 220ms var(--ease); }
+  .app-body.inspector-closed { --inspector-width: 0px; }
+  .app-body.sidebar-closed { --sidebar-width: 0px; }
+  .activity-rail { display: flex; flex-direction: column; justify-content: space-between; min-height: 0; padding: 7px 0 9px; border-right: 1px solid var(--border2); background: var(--rail); }
+  .rail-group { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .rail-button { position: relative; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #777; cursor: pointer; transition: background 140ms var(--ease), color 140ms var(--ease); }
+  .rail-button:hover { background: #181818; color: var(--text2); }
+  .rail-button.active { background: #1d1d1d; border-color: #292929; color: #f2f2f2; }
+  .rail-button.active::before { content: ""; position: absolute; left: -9px; top: 9px; bottom: 9px; width: 2px; border-radius: 2px; background: var(--blue); }
+  .rail-button .icon { width: 18px; height: 18px; transition: transform 150ms var(--ease); }
+  .rail-button:hover .icon { transform: translateY(-1px) scale(1.04); }
+  .rail-button .rail-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; display: grid; place-items: center; border: 2px solid var(--rail); border-radius: 99px; background: #d8d8d8; color: #111; font-size: 7.5px; font-weight: 700; }
+  .rail-avatar { width: 28px; height: 28px; margin-top: 5px; display: grid; place-items: center; border: 1px solid #333; border-radius: 50%; background: #242424; color: #ddd; font-size: 10px; font-weight: 600; }
+  .sidebar { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--border2); background: var(--sidebar); transition: opacity 160ms var(--ease); }
+  .sidebar-closed .sidebar { opacity: 0; pointer-events: none; }
+  .sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 13px 12px 10px 14px; border-bottom: 1px solid var(--border2); }
+  .sidebar-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: linear-gradient(145deg,#1b7cc3,#1e9a91 58%,#6bb78c); color: #fff; font-size: 14px; font-weight: 700; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+  .sidebar-brand strong { display: block; font-size: 12.5px; font-weight: 650; }
+  .sidebar-brand span { display: block; margin-top: 2px; color: var(--faint); font-size: 9.5px; }
+  .icon-button { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; transition: background 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease); }
+  .icon-button:hover { background: #202020; border-color: #2b2b2b; color: var(--text); }
+  .icon-button.active { background: var(--blue-soft); border-color: rgba(115,183,239,.24); color: var(--blue); }
+  .sidebar-body { min-height: 0; flex: 1; overflow-y: auto; padding: 10px 9px; }
+  .new-task { width: 100%; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid #303030; border-radius: 9px; background: #1e1e1e; color: var(--text); font-size: 11.5px; text-align: left; cursor: pointer; }
+  .new-task:hover { background: #242424; border-color: #393939; }
+  .new-task .icon { width: 14px; height: 14px; color: var(--muted); }
+  .new-task kbd { margin-left: auto; }
+  kbd { padding: 1px 5px; border: 1px solid #343434; border-radius: 4px; background: #191919; color: var(--faint); font-family: var(--sans); font-size: 9px; line-height: 16px; white-space: nowrap; }
+  .sidebar-search { width: 100%; height: 30px; display: flex; align-items: center; gap: 7px; margin-top: 8px; padding: 0 8px; border: 1px solid #2d2d2d; border-radius: 6px; background: #191919; color: var(--faint); font-size: 10.5px; text-align: left; cursor: pointer; }
+  .sidebar-search:hover { border-color: #3a3a3a; color: var(--muted); }
+  .sidebar-search .icon { width: 13px; height: 13px; }
+  .sidebar-search kbd { margin-left: auto; }
+  .sidebar-section { margin-top: 17px; }
+  .section-label { display: flex; align-items: center; justify-content: space-between; padding: 0 6px 7px; color: #707070; font-size: 9px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  .side-item { width: 100%; min-height: 31px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #a8a8a8; font-size: 11.5px; text-align: left; cursor: pointer; }
+  .side-item:hover { background: #1c1c1c; color: var(--text2); }
+  .side-item.active { background: #242424; border-color: #2c2c2c; color: #f0f0f0; }
+  .side-item .icon { width: 14px; height: 14px; color: #7b7b7b; }
+  .side-item.active .icon { color: var(--blue); }
+  .side-item .count { margin-left: auto; min-width: 18px; padding: 1px 5px; border-radius: 4px; background: #202020; color: #8d8d8d; font-size: 9.5px; text-align: center; }
+  .side-item.active .count { background: #303030; color: #ddd; }
+  .recent-list { display: grid; gap: 1px; }
+  .task-item { width: 100%; min-height: 31px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #a7a7a7; font-size: 11px; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; }
+  .task-item:hover { background: #1c1c1c; color: var(--text2); }
+  .task-item.active { background: #222; border-color: #2b2b2b; color: #eee; }
+  .task-item .task-dot { width: 5px; height: 5px; flex: 0 0 auto; border-radius: 50%; background: #5e5e5e; }
+  .task-item.active .task-dot { background: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+  .task-item .task-label { overflow: hidden; text-overflow: ellipsis; }
+  .sidebar-footer { padding: 10px 10px 11px; border-top: 1px solid var(--border2); }
+  .account { display: flex; align-items: center; gap: 8px; padding: 6px 4px; }
+  .account .avatar { width: 26px; height: 26px; display: grid; place-items: center; border: 1px solid #343434; border-radius: 50%; background: #252525; color: #d9d9d9; font-size: 10px; font-weight: 600; }
+  .account-copy { min-width: 0; flex: 1; }
+  .account-copy strong { display: block; font-size: 10.5px; font-weight: 600; }
+  .account-copy span { display: block; margin-top: 1px; color: var(--faint); font-size: 9px; }
+
+  .main { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; background: var(--bg); }
+  .content-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 46px; padding: 0 18px 0 22px; border-bottom: 1px solid var(--border2); background: rgba(11,11,11,.92); backdrop-filter: blur(14px); z-index: 2; }
+  .breadcrumb { min-width: 0; display: flex; align-items: center; gap: 7px; color: var(--faint); font-size: 10.5px; }
+  .breadcrumb .icon { width: 14px; height: 14px; color: #777; }
+  .breadcrumb strong { overflow: hidden; color: #b7b7b7; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .content-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+  .main-scroll { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+  .thread { width: min(100% - 48px,820px); margin: 0 auto; padding: 27px 0 30px; animation: content-in 240ms var(--ease); }
+  .thread-head { padding-bottom: 20px; }
+  .status-line { display: flex; align-items: center; gap: 6px; color: var(--faint); font-size: 10px; }
+  .status-line .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+  .thread h1 { margin: 8px 0 0; font-size: 20px; font-weight: 650; line-height: 1.35; letter-spacing: -.02em; }
+  .thread-sub { margin-top: 5px; color: var(--faint); font-size: 10.5px; }
+  .task-card,.message-card,.draft-card { border: 1px solid var(--border); border-radius: 9px; background: #141414; }
+  .task-card { padding: 13px 14px; border-color: #252525; background: #121212; }
+  .card-title { display: flex; align-items: center; gap: 6px; color: #b9b9b9; font-size: 10.5px; font-weight: 600; }
+  .card-title .icon { width: 14px; height: 14px; color: #777; }
+  .task-card p { margin: 8px 0 0; color: #bbb; font-size: 12.5px; line-height: 1.72; }
+  .message-card { margin-top: 12px; padding: 14px 15px; }
+  .message-card header { display: flex; align-items: center; gap: 9px; }
+  .message-card .avatar { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid #343434; border-radius: 50%; background: #262626; color: #ddd; font-size: 10px; font-weight: 600; }
+  .message-card header strong { display: block; font-size: 11px; font-weight: 600; }
+  .message-card header span { display: block; margin-top: 2px; color: var(--faint); font-size: 9.5px; }
+  .message-card p { margin: 12px 0 0; color: #c9c9c9; font-size: 13px; line-height: 1.78; }
+  .message-link { display: inline-flex; align-items: center; gap: 5px; margin-top: 13px; padding-top: 10px; border-top: 1px solid #242424; color: var(--faint); font-size: 9.5px; }
+  .message-link .icon { width: 12px; height: 12px; }
+  .draft-card { margin-top: 12px; overflow: hidden; border-color: #2a2a2a; background: #111; }
+  .draft-card header { display: flex; align-items: center; gap: 9px; padding: 11px 13px; border-bottom: 1px solid #252525; background: #151515; }
+  .spark-box { width: 25px; height: 25px; display: grid; place-items: center; border: 1px solid #303030; border-radius: 6px; background: #1e1e1e; color: var(--blue); }
+  .spark-box .icon { width: 14px; height: 14px; }
+  .draft-card header strong { display: block; font-size: 10.5px; font-weight: 600; }
+  .draft-card header span { display: block; margin-top: 2px; color: var(--faint); font-size: 9px; }
+  .draft-card header .badge { margin-left: auto; }
+  .draft-card p { margin: 0; padding: 15px 14px; color: #d4d4d4; font-size: 13px; line-height: 1.75; }
+  .draft-actions { display: flex; gap: 7px; padding: 0 13px 13px; }
+  .small-button { height: 26px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid #303030; border-radius: 5px; background: #1b1b1b; color: #a9a9a9; font-size: 10px; cursor: pointer; }
+  .small-button:hover { background: #242424; color: #ddd; }
+  .small-button .icon { width: 12px; height: 12px; }
+  .risk-bar { display: flex; align-items: center; gap: 7px; margin-top: 12px; padding: 9px 11px; border: 1px solid rgba(112,200,154,.18); border-radius: 6px; background: var(--green-soft); color: var(--green); font-size: 10px; }
+  .risk-bar .icon { width: 14px; height: 14px; }
+  .risk-bar .right { margin-left: auto; color: #6f8f7c; }
+  .sent-message { margin-top: 12px; padding: 12px 14px; border: 1px solid #303030; border-radius: 9px; background: #1b1b1b; color: #d7d7d7; font-size: 12.5px; line-height: 1.7; animation: content-in 200ms var(--ease); }
+  .sent-message .sent-label { display: block; margin-bottom: 5px; color: var(--faint); font-size: 9px; }
+  .composer-area { flex: 0 0 auto; padding: 0 20px 14px; background: linear-gradient(to bottom,rgba(11,11,11,0),var(--bg) 20%); }
+  .composer { width: min(100%,820px); margin: 0 auto; padding: 13px 13px 9px; border: 1px solid #303030; border-radius: 16px; background: #171717; box-shadow: 0 12px 32px rgba(0,0,0,.22); transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease); }
+  .composer:focus-within { border-color: #434343; box-shadow: 0 14px 38px rgba(0,0,0,.3); }
+  .composer textarea { width: 100%; min-height: 52px; max-height: 140px; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 13px; line-height: 1.7; }
+  .composer textarea::placeholder { color: #666; }
+  .composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 5px; }
+  .toolbar-left,.toolbar-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .composer .icon-button { width: 28px; height: 28px; border-color: #303030; border-radius: 50%; }
+  .tool-chip { height: 25px; display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; border: 1px solid #2d2d2d; border-radius: 5px; background: #1c1c1c; color: #9b9b9b; font-size: 9.5px; white-space: nowrap; }
+  .tool-chip .icon { width: 12px; height: 12px; }
+  .model-button { height: 25px; display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: #898989; font-size: 9.5px; cursor: pointer; }
+  .model-button:hover { border-color: #303030; background: #1e1e1e; color: #bbb; }
+  .model-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); }
+  .send-button { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid #e5e5e5; border-radius: 50%; background: #e7e7e7; color: #111; cursor: pointer; transition: transform 100ms var(--ease), background 140ms var(--ease); }
+  .send-button:hover { background: #fff; }
+  .send-button:active { transform: scale(.94); }
+  .send-button .icon { width: 15px; height: 15px; stroke-width: 2; }
+  .composer-hint { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; color: #5e5e5e; font-size: 8.5px; }
+  .composer-hint span:last-child { color: #555; }
+
+  .inspector { min-width: 0; overflow: hidden; border-left: 1px solid var(--border2); background: #111; transition: opacity 160ms var(--ease); }
+  .inspector-closed .inspector { opacity: 0; pointer-events: none; }
+  .inspector-inner { width: 304px; height: 100%; display: flex; flex-direction: column; overflow-y: auto; padding: 14px 13px; }
+  .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 1px 1px 13px; }
+  .inspector-head h2 { margin: 0; font-size: 12px; font-weight: 650; }
+  .inspector-head-actions { display: flex; gap: 2px; }
+  .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 12px; border: 1px solid #272727; border-radius: 8px; background: #151515; }
+  .meta-label { color: #6f6f6f; font-size: 9px; }
+  .meta-value { margin-top: 3px; color: #c8c8c8; font-size: 10.5px; }
+  .inspector-block { margin-top: 10px; padding: 11px 12px; border: 1px solid #272727; border-radius: 8px; background: #141414; }
+  .inspector-block h3 { margin: 0 0 7px; color: #a9a9a9; font-size: 10px; font-weight: 600; }
+  .inspector-block p { margin: 0; color: #a7a7a7; font-size: 10.5px; line-height: 1.6; }
+  .risk-inline { display: flex; align-items: center; gap: 6px; color: var(--green); font-size: 10px; }
+  .risk-inline .icon { width: 13px; height: 13px; }
+  .inspector-actions { margin-top: auto; padding-top: 13px; display: grid; gap: 6px; }
+  .primary-button,.secondary-button { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 6px; font-size: 10.5px; cursor: pointer; }
+  .primary-button { border: 1px solid #e3e3e3; background: #e8e8e8; color: #111; font-weight: 600; }
+  .primary-button:hover { background: #fff; }
+  .secondary-button { border: 1px solid #303030; background: #1a1a1a; color: #aaa; }
+  .secondary-button:hover { background: #222; color: #ddd; }
+  .inspector-actions .icon { width: 13px; height: 13px; }
+  .statusbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px; border-top: 1px solid var(--border2); background: #0a0a0a; color: #606060; font-size: 9px; user-select: none; }
+  .statusbar-group { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  .status-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .mini-dot { width: 5px; height: 5px; border-radius: 50%; background: #5c5c5c; }
+  .mini-dot.ok { background: var(--green); box-shadow: 0 0 0 2px var(--green-soft); }
+  .badge { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border: 1px solid #333; border-radius: 4px; background: #1e1e1e; color: #aaa; font-size: 8.5px; white-space: nowrap; }
+  .badge.green { border-color: rgba(112,200,154,.2); background: var(--green-soft); color: var(--green); }
+  .badge.amber { border-color: rgba(214,173,100,.2); background: var(--amber-soft); color: var(--amber); }
+  .badge.blue { border-color: rgba(115,183,239,.2); background: var(--blue-soft); color: var(--blue); }
+  .toast { position: fixed; left: 50%; bottom: 38px; z-index: 30; max-width: calc(100vw - 32px); padding: 8px 12px; border: 1px solid #3a3a3a; border-radius: 7px; background: #1e1e1e; color: #d7d7d7; box-shadow: 0 12px 32px rgba(0,0,0,.35); font-size: 10px; opacity: 0; transform: translate(-50%,8px); pointer-events: none; transition: opacity 150ms var(--ease), transform 150ms var(--ease); }
+  .toast.show { opacity: 1; transform: translate(-50%,0); }
+  @keyframes content-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+  @media (max-width:1180px) { :root { --inspector-width: 0px; } .app-body { grid-template-columns: 52px var(--sidebar-width) minmax(0,1fr); } .inspector { display: none; } }
+  @media (max-width:920px) { :root { --sidebar-width: 0px; } .app-body { grid-template-columns: 52px minmax(0,1fr); } .sidebar { display: none; } }
+  @media (max-width:680px) { .activity-rail { display: none; } .app-body { grid-template-columns: minmax(0,1fr); } .thread { width: min(100% - 26px,820px); padding-top: 18px; } .content-header { padding: 0 10px 0 14px; } .composer-area { padding: 0 10px 10px; } .composer-hint span:last-child { display: none; } .window-controls button { width: 38px; } .menubar button:nth-child(n+3) { display: none; } }
+  @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<svg class="svg-sprite" aria-hidden="true">
+  <symbol id="i-message" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="m8 9 1.5 1.5L12 8m-4 7 1.5 1.5L12 14h4"/></symbol>
+  <symbol id="i-network" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="m8 7.4 2.7 8.3m5.5-7-2.8 7.1M8.2 6.3h7.6"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 3.5V7m-3 4h.01M15 11h.01M9 15h6M3 11v3m18-3v3"/></symbol>
+  <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M7 3.5h10a2 2 0 0 1 2 2v15H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></symbol>
+  <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a3.7 3.7 0 0 0-5 4.4l-5.5 5.5V20h3.8l5.5-5.5a3.7 3.7 0 0 0 4.4-5l-2.2 2.2-2.5-.6-.6-2.5 2.1-2.3Z"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.8 1.8 0 0 0 .36 2l.05.05-2.8 2.8-.05-.05a1.8 1.8 0 0 0-2-.36 1.8 1.8 0 0 0-1.1 1.65V21h-4v-.08A1.8 1.8 0 0 0 8.8 19.3a1.8 1.8 0 0 0-2 .36l-.05.05-2.8-2.8.05-.05a1.8 1.8 0 0 0 .36-2A1.8 1.8 0 0 0 2.7 13H2.6v-4h.1a1.8 1.8 0 0 0 1.65-1.1 1.8 1.8 0 0 0-.36-2l-.05-.05 2.8-2.8.05.05a1.8 1.8 0 0 0 2 .36A1.8 1.8 0 0 0 9.9 2.6V2.5h4v.1a1.8 1.8 0 0 0 1.1 1.65 1.8 1.8 0 0 0 2-.36l.05-.05 2.8 2.8-.05.05a1.8 1.8 0 0 0-.36 2 1.8 1.8 0 0 0 1.65 1.1h.1v4h-.1A1.8 1.8 0 0 0 19.4 15Z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m16 16 4.3 4.3"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8 12.2 2.6 2.6 5.3-5.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12s3.4-5.5 9.2-5.5 9.2 5.5 9.2 5.5-3.4 5.5-9.2 5.5S2.8 12 2.8 12Z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M15 4v16"/></symbol>
+  <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13.5a4.5 4.5 0 0 0 6.4 0l2-2a4.5 4.5 0 0 0-6.4-6.4l-1.1 1.1"/><path d="M14 10.5a4.5 4.5 0 0 0-6.4 0l-2 2a4.5 4.5 0 0 0 6.4 6.4l1.1-1.1"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 1.35 4.15L17.5 8.5l-4.15 1.35L12 14l-1.35-4.15L6.5 8.5l4.15-1.35L12 3Z"/><path d="m18.5 14 .65 2.05L21 16.5l-1.85.65L18.5 19l-.65-1.85L16 16.5l1.85-.45.65-2.05Z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 19 6v5.5c0 4.5-2.9 7.5-7 9.5-4.1-2-7-5-7-9.5V6l7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-reply" viewBox="0 0 24 24"><path d="m9 8-5 4 5 4"/><path d="M4 12h9a6 6 0 0 1 6 6v1"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.2 5.5"/><path d="M20 5v6h-6"/></symbol>
+</svg>
+
+<div class="app-window">
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <div class="app-mark">L</div>
+      <span class="app-title">Lawliet</span>
+      <nav class="menubar" aria-label="应用菜单">
+        <button type="button" data-toast="文件菜单：原型示例">文件</button>
+        <button type="button" data-toast="编辑菜单：原型示例">编辑</button>
+        <button type="button" data-toast="视图菜单：原型示例">视图</button>
+        <button type="button" data-toast="帮助菜单：原型示例">帮助</button>
+      </nav>
+    </div>
+    <div class="titlebar-center">钉钉数字分身 · 本地工作区</div>
+    <div class="window-controls" aria-label="窗口控制">
+      <button type="button" aria-label="最小化" data-toast="窗口最小化（原型）"><svg class="icon"><use href="#i-min"/></svg></button>
+      <button type="button" aria-label="最大化" data-toast="窗口最大化（原型）"><svg class="icon"><use href="#i-max"/></svg></button>
+      <button class="close" type="button" aria-label="关闭" data-toast="关闭窗口（原型）"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+  </header>
+
+  <div class="app-body" id="appBody">
+    <nav class="activity-rail" aria-label="主导航">
+      <div class="rail-group">
+        <button class="rail-button active" type="button" title="任务" aria-label="任务" data-section="任务">
+          <svg class="icon"><use href="#i-tasks"/></svg><span class="rail-badge">12</span>
+        </button>
+        <button class="rail-button" type="button" title="会话" aria-label="会话" data-section="会话"><svg class="icon"><use href="#i-message"/></svg></button>
+        <button class="rail-button" type="button" title="记忆" aria-label="记忆" data-section="记忆"><svg class="icon"><use href="#i-network"/></svg></button>
+        <button class="rail-button" type="button" title="智能体" aria-label="智能体" data-section="智能体"><svg class="icon"><use href="#i-bot"/></svg></button>
+        <button class="rail-button" type="button" title="审计" aria-label="审计" data-section="审计"><svg class="icon"><use href="#i-scroll"/></svg></button>
+        <button class="rail-button" type="button" title="工具" aria-label="工具" data-section="工具"><svg class="icon"><use href="#i-wrench"/></svg></button>
+      </div>
+      <div class="rail-group">
+        <button class="rail-button" type="button" title="搜索" aria-label="搜索" data-toast="搜索或跳转（原型）"><svg class="icon"><use href="#i-search"/></svg></button>
+        <button class="rail-button" type="button" title="设置" aria-label="设置" data-toast="设置（原型）"><svg class="icon"><use href="#i-settings"/></svg></button>
+        <div class="rail-avatar" title="林锋">林</div>
+      </div>
+    </nav>
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <div class="sidebar-brand">
+          <div class="brand-mark">L</div>
+          <div><strong>Lawliet</strong><span>钉钉数字分身</span></div>
+        </div>
+        <button class="icon-button" type="button" aria-label="收起侧栏" title="收起侧栏" id="collapseSidebar"><svg class="icon"><use href="#i-panel-left"/></svg></button>
+      </div>
+      <div class="sidebar-body">
+        <button class="new-task" type="button" data-toast="新建任务（原型）"><svg class="icon"><use href="#i-plus"/></svg>新建任务<kbd>Ctrl N</kbd></button>
+        <button class="sidebar-search" type="button" data-toast="搜索任务（原型）"><svg class="icon"><use href="#i-search"/></svg>搜索任务<kbd>Ctrl K</kbd></button>
+        <div class="sidebar-section">
+          <div class="section-label"><span>任务</span><span>12 待确认</span></div>
+          <button class="side-item active" type="button"><svg class="icon"><use href="#i-clock"/></svg><span>待确认</span><span class="count">12</span></button>
+          <button class="side-item" type="button"><svg class="icon"><use href="#i-loader"/></svg><span>执行中</span><span class="count">1</span></button>
+          <button class="side-item" type="button"><svg class="icon"><use href="#i-check-circle"/></svg><span>待验收</span><span class="count">1</span></button>
+          <button class="side-item" type="button"><svg class="icon"><use href="#i-eye"/></svg><span>观察</span><span class="count">0</span></button>
+        </div>
+        <div class="sidebar-section">
+          <div class="section-label"><span>最近</span><span>今天</span></div>
+          <div class="recent-list">
+            <button class="task-item active" type="button" data-title="回复合作伙伴的接口联调时间" data-status="待确认 · 11/26 15:19" data-sub="产品群 · L1 低风险"><span class="task-dot"></span><span class="task-label">回复合作伙伴的接口联调时间</span></button>
+            <button class="task-item" type="button" data-title="补全周报里的风险项" data-status="待确认 · 11/26 15:12" data-sub="王敏 · L1 低风险"><span class="task-dot"></span><span class="task-label">补全周报里的风险项</span></button>
+            <button class="task-item" type="button" data-title="跟进设计稿评审意见" data-status="待确认 · 11/26 15:05" data-sub="林锋 · L0 无风险"><span class="task-dot"></span><span class="task-label">跟进设计稿评审意见</span></button>
+            <button class="task-item" type="button" data-title="确认明天客户拜访的日程与材料" data-status="待确认 · 11/26 14:58" data-sub="kira · L0 无风险"><span class="task-dot"></span><span class="task-label">确认明天客户拜访的日程与材料</span></button>
+            <button class="task-item" type="button" data-title="审核对外发布的版本说明" data-status="待确认 · 11/26 14:44" data-sub="客户成功组 · L1 低风险"><span class="task-dot"></span><span class="task-label">审核对外发布的版本说明</span></button>
+            <button class="task-item" type="button" data-title="把会议结论同步给项目组" data-status="待确认 · 11/26 14:37" data-sub="财务共享 · L1 低风险"><span class="task-dot"></span><span class="task-label">把会议结论同步给项目组</span></button>
+            <button class="task-item" type="button" data-title="确认合同续签沟通口径" data-status="待确认 · 11/26 14:23" data-sub="王敏 · L1 低风险"><span class="task-dot"></span><span class="task-label">确认合同续签沟通口径</span></button>
+            <button class="task-item" type="button" data-title="整理本周客户反馈并输出摘要" data-status="待确认 · 11/26 14:16" data-sub="林锋 · L0 无风险"><span class="task-dot"></span><span class="task-label">整理本周客户反馈并输出摘要</span></button>
+            <button class="task-item" type="button" data-title="回复 Dixon 关于千问办公集成的进度" data-status="待确认 · 11/26 14:09" data-sub="kira · L1 低风险"><span class="task-dot"></span><span class="task-label">回复 Dixon 关于千问办公集成的进度</span></button>
+            <button class="task-item" type="button" data-title="确认 DWS 权限申请与后续接入计划" data-status="待确认 · 11/26 14:02" data-sub="Dixon狄晟 · L1 低风险"><span class="task-dot"></span><span class="task-label">确认 DWS 权限申请与后续接入计划</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="sidebar-footer">
+        <div class="account">
+          <div class="avatar">林</div>
+          <div class="account-copy"><strong>林锋</strong><span>本地工作区 · 已连接</span></div>
+          <button class="icon-button" type="button" aria-label="账号菜单" title="账号菜单" data-toast="账号菜单（原型）"><svg class="icon"><use href="#i-more"/></svg></button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="content-header">
+        <div class="breadcrumb"><svg class="icon"><use href="#i-tasks"/></svg><span>任务</span><svg class="icon"><use href="#i-chevron"/></svg><strong id="breadcrumbTitle">回复合作伙伴的接口联调时间</strong></div>
+        <div class="content-actions">
+          <button class="icon-button" type="button" title="复制对话" aria-label="复制对话" data-toast="已复制（原型）"><svg class="icon"><use href="#i-copy"/></svg></button>
+          <button class="icon-button active" type="button" id="toggleInspector" title="任务详情" aria-label="任务详情"><svg class="icon"><use href="#i-panel"/></svg></button>
+          <button class="icon-button" type="button" title="更多操作" aria-label="更多操作" data-toast="更多操作（原型）"><svg class="icon"><use href="#i-more"/></svg></button>
+        </div>
+      </header>
+      <div class="main-scroll" id="mainScroll">
+        <article class="thread">
+          <div class="thread-head">
+            <div class="status-line"><span class="status-dot"></span><span id="threadStatus">待确认 · 11/26 15:19</span></div>
+            <h1 id="threadTitle">回复合作伙伴的接口联调时间</h1>
+            <div class="thread-sub" id="threadSub">产品群 · L1 低风险</div>
+          </div>
+          <section class="task-card">
+            <div class="card-title"><svg class="icon"><use href="#i-target"/></svg>任务目标</div>
+            <p>对方希望今天内确认下一步安排。需要结合最近三次沟通记录，先用一句话回应已收到，再给出明确的时间和负责人。</p>
+          </section>
+          <article class="message-card">
+            <header><div class="avatar">产</div><div><strong>产品群</strong><span>11/26 15:19 · 钉钉单聊</span></div></header>
+            <p>林锋，接口联调时间这边想今天定下来。你方便确认一下明天下午是否能安排，以及具体由谁跟进吗？</p>
+            <div class="message-link"><svg class="icon"><use href="#i-link"/></svg>消息 ID：msg_9f2a… · 读取不改变已读状态</div>
+          </article>
+          <section class="draft-card">
+            <header><div class="spark-box"><svg class="icon"><use href="#i-spark"/></svg></div><div><strong>AI 草稿</strong><span>deepseek/deepseek-flash · 45 条上下文 · 8 条语气样本</span></div><span class="badge blue">可编辑</span></header>
+            <p>收到，我先确认一下时间，稍后给你准确答复。</p>
+            <div class="draft-actions">
+              <button class="small-button" type="button" data-toast="正在重新生成草稿（原型）"><svg class="icon"><use href="#i-refresh"/></svg>重新生成</button>
+              <button class="small-button" type="button" data-copy="收到，我先确认一下时间，稍后给你准确答复。"><svg class="icon"><use href="#i-copy"/></svg>复制</button>
+            </div>
+          </section>
+          <div class="risk-bar"><svg class="icon"><use href="#i-shield"/></svg><strong>L1 低风险</strong><span>可执行</span><span class="right">发送后自动回读</span></div>
+        </article>
+      </div>      <footer class="composer-area">
+        <div class="composer">
+          <textarea id="replyInput" rows="2" placeholder="让 Lawliet 代我回复…">收到，我先确认一下时间，稍后给你准确答复。</textarea>
+          <div class="composer-toolbar">
+            <div class="toolbar-left">
+              <button class="icon-button" type="button" title="添加附件" aria-label="添加附件" data-toast="添加附件（原型）"><svg class="icon"><use href="#i-plus"/></svg></button>
+              <span class="tool-chip"><svg class="icon"><use href="#i-reply"/></svg>代我回复</span>
+              <span class="tool-chip"><svg class="icon"><use href="#i-shield"/></svg>低风险</span>
+            </div>
+            <div class="toolbar-right">
+              <button class="model-button" type="button" data-toast="模型选择（原型）"><span class="model-dot"></span>deepseek/deepseek-flash<svg class="icon"><use href="#i-chevron-down"/></svg></button>
+              <button class="send-button" id="sendButton" type="button" aria-label="发送消息" title="发送消息"><svg class="icon"><use href="#i-arrow-up"/></svg></button>
+            </div>
+          </div>
+          <div class="composer-hint"><span>Enter 发送 · Shift + Enter 换行</span><span>发送前会先标记已读</span></div>
+        </div>
+      </footer>
+    </main>
+
+    <aside class="inspector" id="inspector" aria-label="任务信息">
+      <div class="inspector-inner">
+        <div class="inspector-head">
+          <h2>任务信息</h2>
+          <div class="inspector-head-actions">
+            <button class="icon-button" type="button" title="收起" aria-label="收起任务信息" id="closeInspector"><svg class="icon"><use href="#i-panel"/></svg></button>
+            <button class="icon-button" type="button" title="更多" aria-label="更多任务操作" data-toast="任务更多操作（原型）"><svg class="icon"><use href="#i-more"/></svg></button>
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div><div class="meta-label">发起人</div><div class="meta-value">产品群</div></div>
+          <div><div class="meta-label">交付物</div><div class="meta-value">消息回复</div></div>
+          <div><div class="meta-label">更新时间</div><div class="meta-value">11/26 15:19</div></div>
+          <div><div class="meta-label">风险</div><div class="meta-value">L1 低风险</div></div>
+        </div>
+        <div class="inspector-block">
+          <h3>风险与边界</h3>
+          <div class="risk-inline"><svg class="icon"><use href="#i-shield"/></svg>可执行 · 发送前确认</div>
+        </div>
+        <div class="inspector-block">
+          <h3>交付物与证据</h3>
+          <p>暂无交付物或证据</p>
+        </div>
+        <div class="inspector-block">
+          <h3>状态</h3>
+          <span class="badge amber">待确认</span>
+          <p style="margin-top:7px">等待你确认后进入发送流程</p>
+        </div>
+        <div class="inspector-actions">
+          <button class="primary-button" type="button" data-toast="已批准并加入发送队列（原型）"><svg class="icon"><use href="#i-check"/></svg>批准并排队</button>
+          <button class="secondary-button" type="button" data-toast="已拒绝任务（原型）"><svg class="icon"><use href="#i-x"/></svg>拒绝</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <div class="statusbar-group">
+      <span class="status-item"><span class="mini-dot ok"></span>本地服务已连接</span>
+      <span class="status-item"><span class="mini-dot ok"></span>DWS 已授权</span>
+      <span class="status-item"><span class="mini-dot ok"></span>模型已配置</span>
+    </div>
+    <div class="statusbar-group"><span class="status-item">Ctrl K 命令</span><span class="status-item">v0.1.1</span></div>
+  </footer>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+  const appBody = document.getElementById('appBody');
+  const toast = document.getElementById('toast');
+  const replyInput = document.getElementById('replyInput');
+  const mainScroll = document.getElementById('mainScroll');
+  const thread = document.querySelector('.thread');
+  const inspectorToggle = document.getElementById('toggleInspector');
+  const closeInspector = document.getElementById('closeInspector');
+  let toastTimer = 0;
+
+  function showToast(message) {
+    window.clearTimeout(toastTimer);
+    toast.textContent = message;
+    toast.classList.add('show');
+    toastTimer = window.setTimeout(() => toast.classList.remove('show'), 1800);
+  }
+
+  document.querySelectorAll('[data-toast]').forEach((button) => {
+    button.addEventListener('click', () => showToast(button.dataset.toast));
+  });
+
+  document.querySelectorAll('.rail-button[data-section]').forEach((button) => {
+    button.addEventListener('click', () => {
+      document.querySelectorAll('.rail-button[data-section]').forEach((item) => item.classList.remove('active'));
+      button.classList.add('active');
+      showToast(`已切换到${button.dataset.section}（原型）`);
+    });
+  });
+
+  document.querySelectorAll('.task-item').forEach((item) => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('.task-item').forEach((row) => row.classList.remove('active'));
+      item.classList.add('active');
+      document.getElementById('threadTitle').textContent = item.dataset.title;
+      document.getElementById('breadcrumbTitle').textContent = item.dataset.title;
+      document.getElementById('threadStatus').textContent = item.dataset.status;
+      document.getElementById('threadSub').textContent = item.dataset.sub;
+      showToast('已切换任务（原型）');
+    });
+  });
+
+  document.querySelectorAll('[data-copy]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy);
+        showToast('已复制到剪贴板');
+      } catch {
+        showToast('复制完成（原型）');
+      }
+    });
+  });
+
+  function setInspector(open) {
+    appBody.classList.toggle('inspector-closed', !open);
+    inspectorToggle.classList.toggle('active', open);
+  }
+
+  inspectorToggle.addEventListener('click', () => setInspector(appBody.classList.contains('inspector-closed')));
+  closeInspector.addEventListener('click', () => setInspector(false));
+  document.getElementById('collapseSidebar').addEventListener('click', () => appBody.classList.toggle('sidebar-closed'));
+
+  document.getElementById('sendButton').addEventListener('click', () => {
+    const text = replyInput.value.trim();
+    if (!text) {
+      showToast('请先输入回复内容');
+      replyInput.focus();
+      return;
+    }
+    const message = document.createElement('div');
+    message.className = 'sent-message';
+    message.innerHTML = '<span class="sent-label">你 · 刚刚</span>';
+    message.appendChild(document.createTextNode(text));
+    thread.appendChild(message);
+    replyInput.value = '';
+    mainScroll.scrollTo({ top: mainScroll.scrollHeight, behavior: 'smooth' });
+    showToast('已加入发送队列（原型）');
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setInspector(false);
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      showToast('命令面板入口（原型）');
+    }
+  });
+
+  replyInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      document.getElementById('sendButton').click();
+    }
+  });
+</script>
+</body>
+</html>

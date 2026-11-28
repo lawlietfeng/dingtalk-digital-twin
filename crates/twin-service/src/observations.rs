@@ -58,6 +58,21 @@ impl ObservationStore {
         items.into_iter().rev().take(limit).collect()
     }
 
+    /// 只返回仍需处理的观察项，已忽略或已转任务的记录不再展示。
+    pub fn list_active(&self, limit: usize) -> Vec<Observation> {
+        let items = self
+            .items
+            .read()
+            .map(|value| value.clone())
+            .unwrap_or_default();
+        items
+            .into_iter()
+            .rev()
+            .filter(|item| !matches!(item.status.as_str(), "dismissed" | "ignored" | "promoted"))
+            .take(limit)
+            .collect()
+    }
+
     pub fn has_message(&self, conversation_id: &str, message_id: &str) -> bool {
         self.items
             .read()

@@ -1,5 +1,7 @@
 # Codex Adapter 契约 v1
 
+> 状态：目标契约。当前已实现检测、非交互执行、JSONL 流式事件、取消、超时、diff 和测试证据；DWS 环境清理、PATH 拦截和命令审计已完成；系统账户级隔离待补。
+
 ## 1. 定位
 
 Codex 是 v0.1 唯一正式认证的任务执行 Agent。
@@ -96,6 +98,11 @@ Adapter 必须：
 - 生成独立工作区
 - 不把 DWS 凭据注入环境
 - 不注入未授权密钥
+- 注入任务级只读工具网关变量：
+  - `TWIN_AGENT_TOKEN`
+  - `TWIN_TASK_ID`
+  - `TWIN_SERVICE_URL`
+- 任务结束后立即移除 Agent 令牌
 - 记录启动命令的脱敏版本
 - 捕捉 stdout JSONL 和 stderr
 - 支持取消

@@ -1,3 +1,19 @@
+import {
+  ArrowRight,
+  Bot,
+  CheckCircle2,
+  ChevronRight,
+  CircleAlert,
+  Clock3,
+  Cpu,
+  Inbox,
+  Network,
+  Radio,
+  Server,
+  Settings2,
+  ShieldAlert,
+  Zap,
+} from 'lucide-react';
 import type { TwinData } from '../hooks/useTwin';
 import type { Task } from '../lib/types';
 import { RISK_LABEL, TASK_STATE_LABEL } from '../lib/types';
@@ -22,86 +38,88 @@ function taskBadge(task: Task): string {
   return 'neutral';
 }
 
+function StatusState({ ok, label }: { ok: boolean; label: string }) {
+  return (
+    <span className={`status-state${ok ? ' ok' : ' warn'}`}>
+      <span />
+      {label}
+    </span>
+  );
+}
+
 export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
   const { tasks, status, memory, agents } = data;
   const completedToday = tasks.filter((task) => task.state === 'completed' && isToday(task.updated_at)).length;
   const pending = tasks.filter((task) => task.state === 'awaiting_owner' || task.state === 'awaiting_review');
   const running = tasks.filter((task) => task.state === 'running' || task.state === 'queued').length;
   const risky = tasks.filter((task) => task.risk_level === 'l2' || task.risk_level === 'l3' || task.risk_level === 'l4').length;
+  const autoDone = tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length;
   const dwsOk = status?.dws.authenticated ?? false;
   const coreModelReady = Boolean(window.localStorage.getItem('lawliet-model-config'));
+  const installedAgents = agents.filter((agent) => agent.installed).length;
 
   return (
     <>
-      <section className="hero-card stagger-in">
-        <div className="hero-copy">
-          <span className="hero-kicker">
-            <span className={`status-dot${data.connected ? '' : ' paused'}`} />
-            {data.connected ? '本地服务已连接 · 对外保持本人身份' : '本地服务未连接'}
-          </span>
-          <h2>
-            {completedToday > 0
-              ? `今天，替你处理了 ${completedToday} 件事。`
-              : '今天还没有需要你处理的事。'}
-          </h2>
-          <p>
-            读取消息不改变已读状态。只有你确认回复后，才会标记已读、发送并回读结果。高风险动作会先找你，不会直接对外。
-          </p>
-          <div className="hero-actions">
-            <button className="button primary" type="button" onClick={() => onNavigate('tasks')}>
-              查看待确认
-            </button>
-            <button className="button" type="button" onClick={() => onNavigate('agents')}>
-              检查 Agent
-            </button>
+      <section className="dashboard-brief stagger-in">
+        <div className="brief-lead">
+          <div className="brief-icon"><Inbox size={21} strokeWidth={1.7} /></div>
+          <div>
+            <div className="brief-kicker">待确认</div>
+            <h2>{pending.length ? `${pending.length} 项需要你处理` : '队列已清空'}</h2>
           </div>
         </div>
-        <div className="hero-orbit" aria-hidden="true">
-          <div className="orbit-inner">
-            <div className="orbit-number" data-count={completedToday}>
-              {completedToday}
-            </div>
-            <div className="orbit-label">今日完成</div>
+        <div className="brief-metrics">
+          <div className="brief-metric">
+            <CheckCircle2 size={16} strokeWidth={1.7} />
+            <span><strong data-count={completedToday}>{completedToday}</strong> 今日完成</span>
           </div>
+          <div className="brief-metric">
+            <Clock3 size={16} strokeWidth={1.7} />
+            <span><strong data-count={running}>{running}</strong> 执行中</span>
+          </div>
+          <div className="brief-metric">
+            <ShieldAlert size={16} strokeWidth={1.7} />
+            <span><strong data-count={risky}>{risky}</strong> 需注意</span>
+          </div>
+        </div>
+        <div className="brief-actions">
+          <button className="button primary" type="button" onClick={() => onNavigate('tasks')}>
+            <Inbox size={15} strokeWidth={1.8} />
+            打开队列
+            <ArrowRight size={14} strokeWidth={1.8} />
+          </button>
+          <button className="button" type="button" onClick={() => onNavigate('agents')}>
+            <Bot size={15} strokeWidth={1.8} />
+            智能体
+          </button>
         </div>
       </section>
 
-      <div className="stats-grid">
-        <article className="stat-card stagger-in">
-          <div className="stat-label">自动执行</div>
-          <div className="stat-value" data-count={tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length}>{tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length}</div>
-        </article>
-        <article className="stat-card stagger-in">
-          <div className="stat-label">待你确认</div>
-          <div className="stat-value" data-count={pending.length}>{pending.length}</div>
-        </article>
-        <article className="stat-card stagger-in">
-          <div className="stat-label">执行中</div>
-          <div className="stat-value" data-count={running}>{running}</div>
-        </article>
-        <article className="stat-card stagger-in">
-          <div className="stat-label">风险拦截</div>
-          <div className="stat-value" data-count={risky}>{risky}</div>
-        </article>
-      </div>
-
-      <div className="content-grid">
+      <div className="content-grid dashboard-grid">
         <section className="panel stagger-in">
           <div className="panel-header">
-            <div>
-              <h2>待你确认</h2>
+            <div className="panel-title">
+              <Inbox size={16} strokeWidth={1.7} />
+              <h2>待确认</h2>
+              <span className="badge neutral">{pending.length}</span>
             </div>
-            <button className="text-link" type="button" onClick={() => onNavigate('tasks')}>
-              查看全部
+            <button className="text-link icon-text-link" type="button" onClick={() => onNavigate('tasks')}>
+              全部
+              <ChevronRight size={14} strokeWidth={1.8} />
             </button>
           </div>
           <div className="approval-list">
             {pending.length === 0 ? (
-              <div className="empty-state">目前没有待确认事项。收到消息后，风险判断会把需要你决定的任务放到这里。</div>
+              <div className="empty-inline">
+                <CheckCircle2 size={18} strokeWidth={1.7} />
+                <span>暂无待确认任务</span>
+              </div>
             ) : (
-              pending.slice(0, 4).map((task) => (
+              pending.slice(0, 6).map((task) => (
                 <button key={task.task_id} className="approval-item" type="button" onClick={() => onOpenTask(task.task_id)}>
-                  <span className="avatar-sm">{task.requester_id.slice(0, 1).toUpperCase()}</span>
+                  <span className="approval-state-icon">
+                    <CircleAlert size={16} strokeWidth={1.8} />
+                  </span>
                   <span className="approval-main">
                     <span className="approval-title">{task.title}</span>
                     <span className="approval-meta">
@@ -112,65 +130,58 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
                     </span>
                   </span>
                   <span className={`badge ${taskBadge(task)}`}>{TASK_STATE_LABEL[task.state]}</span>
+                  <ChevronRight className="row-chevron" size={15} strokeWidth={1.8} />
                 </button>
               ))
             )}
-          </div>
-          <div className="memory-chips">
-            <span className="chip">读取不改变已读</span>
-            <span className="chip blue">确认后才发送</span>
           </div>
         </section>
 
         <section className="panel stagger-in">
           <div className="panel-header">
-            <div>
+            <div className="panel-title">
+              <Zap size={16} strokeWidth={1.7} />
               <h2>系统状态</h2>
             </div>
-            <span className={`badge ${data.connected ? 'sage' : 'neutral'}`}>{data.connected ? '健康' : '离线'}</span>
+            <StatusState ok={data.connected} label={data.connected ? '正常' : '离线'} />
           </div>
-          <div className="status-rows">
+          <div className="status-list">
             <div className="status-row">
+              <span className="status-icon"><Server size={16} strokeWidth={1.7} /></span>
               <span className="status-label">本地服务</span>
-              <span className="status-value">{data.connected ? '仅回环访问' : '未连接'}</span>
-              <span className="meter">
-                <span className="meter-fill" data-progress={data.connected ? 100 : 6} />
-              </span>
+              <StatusState ok={data.connected} label={data.connected ? '已连接' : '未连接'} />
             </div>
             <div className="status-row">
+              <span className="status-icon"><Radio size={16} strokeWidth={1.7} /></span>
               <span className="status-label">DWS 授权</span>
-              <span className="status-value">{dwsOk ? '已连接' : '需要授权'}</span>
-              <span className="meter">
-                <span className="meter-fill" data-progress={dwsOk ? 100 : 8} />
-              </span>
+              <StatusState ok={dwsOk} label={dwsOk ? '已授权' : '待授权'} />
             </div>
             <div className="status-row">
+              <span className="status-icon"><Cpu size={16} strokeWidth={1.7} /></span>
               <span className="status-label">核心模型</span>
-              <span className="status-value">{coreModelReady ? '已配置' : '待配置'}</span>
-              <span className="meter">
-                <span className="meter-fill" data-progress={coreModelReady ? 100 : 10} />
-              </span>
+              <StatusState ok={coreModelReady} label={coreModelReady ? '已配置' : '待配置'} />
             </div>
             <div className="status-row">
-              <span className="status-label">Agent 绑定</span>
-              <span className="status-value">{agents.filter((agent) => agent.installed).length} 个可用</span>
-              <span className="meter">
-                <span className="meter-fill" data-progress={agents.length ? Math.round((agents.filter((a) => a.installed).length / agents.length) * 100) : 0} />
-              </span>
+              <span className="status-icon"><Bot size={16} strokeWidth={1.7} /></span>
+              <span className="status-label">智能体</span>
+              <span className="status-value">{installedAgents} 个可用</span>
             </div>
             <div className="status-row">
+              <span className="status-icon"><Network size={16} strokeWidth={1.7} /></span>
               <span className="status-label">记忆图谱</span>
-              <span className="status-value">{memory ? `${memory.nodes} 节点 / ${memory.edges} 关系` : '暂无数据'}</span>
-              <span className="meter">
-                <span className="meter-fill" data-progress={memory && memory.nodes > 0 ? 100 : 6} />
-              </span>
+              <span className="status-value">{memory ? `${memory.nodes} 节点` : '暂无数据'}</span>
+            </div>
+            <div className="status-row">
+              <span className="status-icon"><Zap size={16} strokeWidth={1.7} /></span>
+              <span className="status-label">自动执行</span>
+              <span className="status-value">{autoDone} 次</span>
             </div>
           </div>
-          <div className="memory-chips">
-            <span className="chip">仅本机访问</span>
-            <span className="chip">无遥测</span>
-            <span className="chip">本地存储</span>
-          </div>
+          <button className="panel-footer-link" type="button" onClick={() => onNavigate('audit')}>
+            <Settings2 size={14} strokeWidth={1.8} />
+            打开设置
+            <ChevronRight size={14} strokeWidth={1.8} />
+          </button>
         </section>
       </div>
     </>

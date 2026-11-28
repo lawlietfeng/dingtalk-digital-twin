@@ -5,7 +5,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "snake_case")]
 pub struct EventEnvelope {
     #[serde(rename = "type")]
     pub event_type: String,
@@ -58,5 +58,21 @@ mod tests {
         bus.publish("service.ready", serde_json::json!({ "ok": true }));
         let event = receiver.recv().await.unwrap();
         assert_eq!(event.event_type, "service.ready");
+    }
+
+    #[test]
+    fn serializes_canonical_event_fields() {
+        let event = EventEnvelope {
+            event_type: "task.state.changed".to_string(),
+            event_id: "evt-1".to_string(),
+            occurred_at: Utc::now(),
+            data: serde_json::json!({ "taskId": "t-1" }),
+        };
+        let value = serde_json::to_value(event).unwrap();
+        assert_eq!(value["type"], "task.state.changed");
+        assert_eq!(value["event_id"], "evt-1");
+        assert!(value.get("occurred_at").is_some());
+        assert!(value.get("data").is_some());
+        assert!(value.get("eventId").is_none());
     }
 }

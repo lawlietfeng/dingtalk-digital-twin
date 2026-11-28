@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { BellOff, CheckCircle2, ClipboardCheck, HardDrive, KeyRound, ListChecks, ScrollText, Settings2, ShieldCheck, XCircle } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TwinData } from '../hooks/useTwin';
 import type { TwinApi } from '../lib/api';
-import type { Connection, RiskRule, Settings } from '../lib/types';
+import type { BackupInfo, Connection, NoiseRule, RiskRule, Settings } from '../lib/types';
 import { TASK_STATE_LABEL } from '../lib/types';
 import { useToast } from '../hooks/toastContext';
 
@@ -39,6 +40,10 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
   const [riskSuggestions, setRiskSuggestions] = useState('');
   const [riskSaving, setRiskSaving] = useState(false);
   const [riskAnalyzing, setRiskAnalyzing] = useState(false);
+  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [backups, setBackups] = useState<BackupInfo[]>([]);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [noiseRules, setNoiseRules] = useState<NoiseRule[]>([]);
 
   useEffect(() => {
     if (!draft && data.status?.settings) setDraft(data.status.settings);
@@ -56,6 +61,76 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
       .then(setRiskRules)
       .catch(() => {});
   }, [api]);
+
+  useEffect(() => {
+    void api
+      .listNoiseRules()
+      .then(setNoiseRules)
+      .catch(() => setNoiseRules([]));
+  }, [api]);
+
+  useEffect(() => {
+    void loadBackups();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
+
+  async function loadBackups() {
+    try {
+      setBackups(await api.backups());
+    } catch {
+      setBackups([]);
+    }
+  }
+
+  async function createEncryptedBackup() {
+    if (backupPassphrase.trim().length < 8) {
+      toast('备份密码至少 8 位。');
+      return;
+    }
+    setBackupBusy(true);
+    try {
+      await api.createBackup(backupPassphrase);
+      setBackupPassphrase('');
+      await loadBackups();
+      toast('加密备份已创建。备份永久保留，不会自动删除。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '创建加密备份失败');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function restoreEncryptedBackup(fileName: string) {
+    if (!backupPassphrase.trim()) {
+      toast('请输入备份密码。');
+      return;
+    }
+    if (!window.confirm(`确认用 ${fileName} 整体替换当前账号数据？恢复前会自动生成当前快照。`)) return;
+    setBackupBusy(true);
+    try {
+      await api.restoreBackup(fileName, backupPassphrase);
+      toast('备份已恢复。请重启客户端以重新加载数据。');
+      onRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '恢复备份失败');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function deleteEncryptedBackup(fileName: string) {
+    if (!window.confirm(`确认手动删除 ${fileName}？删除后不可恢复。`)) return;
+    setBackupBusy(true);
+    try {
+      await api.deleteBackup(fileName);
+      await loadBackups();
+      toast('备份已手动删除。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '删除备份失败');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
 
   async function saveRiskRules() {
     setRiskSaving(true);
@@ -138,20 +213,43 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
     }
   }
 
+  async function restoreNoiseRule(conversationId: string, name: string) {
+    try {
+      const result = await api.removeNoiseRule(conversationId);
+      setNoiseRules(await api.listNoiseRules());
+      toast(result.removed ? `已恢复「${name}」，后续新消息会重新进入任务队列。` : '该对话已不在忽略列表中。');
+      onRefresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '恢复会话失败');
+    }
+  }
+
   return (
     <>
       <div className="stats-grid">
-        <article className="stat-card stagger-in"><div className="stat-label">任务总数</div><div className="stat-value" data-count={data.tasks.length}>{data.tasks.length}</div><div className="stat-note">本机任务存储</div></article>
-        <article className="stat-card stagger-in"><div className="stat-label">已完成</div><div className="stat-value" data-count={completed}>{completed}</div><div className="stat-note">验收通过</div></article>
-        <article className="stat-card stagger-in"><div className="stat-label">待验收</div><div className="stat-value" data-count={review}>{review}</div><div className="stat-note">需要你确认</div></article>
-        <article className="stat-card stagger-in"><div className="stat-label">失败</div><div className="stat-value" data-count={failed}>{failed}</div><div className="stat-note">不自动重试，等你指令</div></article>
+        <article className="stat-card stagger-in">
+          <span className="stat-icon"><ListChecks size={17} strokeWidth={1.8} /></span>
+          <div><div className="stat-label">任务总数</div><div className="stat-value" data-count={data.tasks.length}>{data.tasks.length}</div></div>
+        </article>
+        <article className="stat-card stagger-in">
+          <span className="stat-icon success"><CheckCircle2 size={17} strokeWidth={1.8} /></span>
+          <div><div className="stat-label">已完成</div><div className="stat-value" data-count={completed}>{completed}</div></div>
+        </article>
+        <article className="stat-card stagger-in">
+          <span className="stat-icon warning"><ClipboardCheck size={17} strokeWidth={1.8} /></span>
+          <div><div className="stat-label">待验收</div><div className="stat-value" data-count={review}>{review}</div></div>
+        </article>
+        <article className="stat-card stagger-in">
+          <span className="stat-icon danger"><XCircle size={17} strokeWidth={1.8} /></span>
+          <div><div className="stat-label">失败</div><div className="stat-value" data-count={failed}>{failed}</div></div>
+        </article>
       </div>
 
       <div className="audit-layout">
         <section className="panel stagger-in">
           <div className="panel-header">
-            <div><h2>操作记录</h2></div>
-            <button className="text-link" type="button" onClick={exportAll}>导出</button>
+            <div className="panel-title"><ScrollText size={15} strokeWidth={1.8} /><h2>操作记录</h2></div>
+            <button className="text-link icon-text-link" type="button" onClick={exportAll}>导出</button>
           </div>
           <div className="table-wrap">
             <table className="table">
@@ -196,7 +294,7 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
 
         <section className="panel stagger-in">
           <div className="panel-header">
-            <div><h2>本地存储</h2></div>
+            <div className="panel-title"><HardDrive size={15} strokeWidth={1.8} /><h2>本地存储</h2></div>
             <span className="badge neutral">无遥测</span>
           </div>
           <div className="storage-segments" aria-label="存储占用">
@@ -215,9 +313,40 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
           </div>
           <div className="detail-actions">
             <button className="button small" type="button" onClick={() => { onRefresh(); toast('已刷新本地数据。'); }}>刷新数据</button>
-            <button className="button small" type="button" onClick={backup}>立即备份</button>
+            <button className="button small" type="button" onClick={backup}>导出明文备份</button>
             <button className="button small" type="button" onClick={cleanupNoise}>清理噪音任务</button>
           </div>
+          <div className="backup-box">
+            <div className="backup-box-head">
+              <div>
+                <strong><KeyRound size={13} strokeWidth={1.8} />加密备份</strong>
+                <span>密码短语加密，永久保留</span>
+              </div>
+              <button className="button small" type="button" onClick={() => void loadBackups()} disabled={backupBusy}>刷新</button>
+            </div>
+            <label className="field-label">
+              备份密码
+              <input className="field-input" type="password" value={backupPassphrase} onChange={(event) => setBackupPassphrase(event.target.value)} placeholder="至少 8 位，不保存" />
+            </label>
+            <div className="detail-actions">
+              <button className="button small primary" type="button" onClick={() => void createEncryptedBackup()} disabled={backupBusy}>创建加密备份</button>
+            </div>
+            <div className="backup-list">
+              {backups.length === 0 ? <div className="empty-state compact">还没有加密备份。</div> : backups.map((item) => (
+                <div className="backup-row" key={item.file_name}>
+                  <div>
+                    <div className="backup-name">{item.file_name}</div>
+                    <div className="backup-meta">{(item.size / 1024).toFixed(1)} KB · {new Date(item.created_at).toLocaleString()}</div>
+                  </div>
+                  <div className="backup-actions">
+                    <button className="link-button" type="button" disabled={backupBusy} onClick={() => void restoreEncryptedBackup(item.file_name)}>恢复</button>
+                    <button className="link-button danger" type="button" disabled={backupBusy} onClick={() => void deleteEncryptedBackup(item.file_name)}>删除</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           <div className="setting-list">
             <div className="setting-row"><span>本地服务</span><span className="setting-value">{connection.baseUrl}</span></div>
             <div className="setting-row"><span>访问方式</span><span className="setting-value">仅回环地址 · 令牌已配对</span></div>
@@ -233,7 +362,8 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
 
       <section className="panel stagger-in settings-panel">
         <div className="panel-header">
-          <div>
+          <div className="panel-title">
+            <Settings2 size={15} strokeWidth={1.8} />
             <h2>自动化设置</h2>
           </div>
           <button className="button small primary" type="button" onClick={saveSettings} disabled={savingSettings || !draft}>
@@ -326,7 +456,41 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
 
       <section className="panel stagger-in settings-panel">
         <div className="panel-header">
-          <div>
+          <div className="panel-title">
+            <BellOff size={15} strokeWidth={1.8} />
+            <h2>已忽略的对话</h2>
+          </div>
+          <span className="badge neutral">{noiseRules.length}</span>
+        </div>
+        {noiseRules.length === 0 ? (
+          <div className="empty-state compact">
+            还没有忽略的对话。可在任务或观察项上点“不再处理此对话”。
+          </div>
+        ) : (
+          <div className="setting-list">
+            {noiseRules.map((rule) => (
+              <div className="setting-row" key={rule.conversation_id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <span>
+                  {rule.conversation_name || '未命名对话'}
+                  <span className="setting-value"> · {rule.conversation_id.slice(0, 8)}…</span>
+                </span>
+                <button
+                  className="button small ghost"
+                  type="button"
+                  onClick={() => void restoreNoiseRule(rule.conversation_id, rule.conversation_name || '未命名对话')}
+                >
+                  恢复
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel stagger-in settings-panel">
+        <div className="panel-header">
+          <div className="panel-title">
+            <ShieldCheck size={15} strokeWidth={1.8} />
             <h2>风险规则</h2>
           </div>
           <div className="detail-actions" style={{ marginTop: 0 }}>

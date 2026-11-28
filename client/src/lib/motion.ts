@@ -17,9 +17,9 @@ export function revealPage(root: HTMLElement | null): void {
     animate(items, {
       opacity: [0, 1],
       translateY: [10, 0],
-      duration: 620,
-      delay: stagger(55),
-      ease: 'outQuint',
+      duration: 240,
+      delay: stagger(24),
+      ease: 'outCubic',
     });
   }
   animateBars(root);
@@ -35,7 +35,7 @@ export function animateBars(root: HTMLElement): void {
       return;
     }
     el.style.width = '0%';
-    animate(el, { width: target, duration: 780, ease: 'outQuint' });
+    animate(el, { width: target, duration: 420, ease: 'outCubic' });
   });
 }
 
@@ -49,8 +49,8 @@ export function animateCounts(root: HTMLElement): void {
     const proxy = { value: 0 };
     animate(proxy, {
       value: target,
-      duration: 850,
-      ease: 'outQuint',
+      duration: 460,
+      ease: 'outCubic',
       onUpdate: () => {
         el.textContent = String(Math.round(proxy.value));
       },
@@ -94,7 +94,7 @@ export function toastIn(el: HTMLElement): void {
   }
   el.style.opacity = '0';
   el.style.transform = 'translateY(8px)';
-  animate(el, { opacity: 1, translateY: 0, duration: 420, ease: 'outQuint' });
+  animate(el, { opacity: 1, translateY: 0, duration: 220, ease: 'outCubic' });
 }
 
 export function toastOut(el: HTMLElement): void {
@@ -102,14 +102,14 @@ export function toastOut(el: HTMLElement): void {
     el.style.opacity = '0';
     return;
   }
-  animate(el, { opacity: 0, duration: 320, ease: 'outQuad' });
+  animate(el, { opacity: 0, duration: 180, ease: 'outQuad' });
 }
 
 export function modalIn(backdrop: HTMLElement): void {
   if (reduceMotion()) return;
-  animate(backdrop, { opacity: [0, 1], duration: 220, ease: 'outQuad' });
+  animate(backdrop, { opacity: [0, 1], duration: 140, ease: 'outQuad' });
   const panel = backdrop.querySelector<HTMLElement>('.modal');
-  if (panel) animate(panel, { opacity: [0, 1], translateY: [8, 0], duration: 360, ease: 'outQuint' });
+  if (panel) animate(panel, { opacity: [0, 1], translateY: [6, 0], duration: 200, ease: 'outCubic' });
 }
 
 export function checkDraw(el: SVGPathElement): void {

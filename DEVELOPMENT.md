@@ -1,81 +1,204 @@
 # 开发说明
 
+更新时间：2026-11-26
+
 ## 当前状态
+
+当前版本：`v0.1.1` 开发者预览版，自用主链路已验收。任务拆分见 `docs/07-task-board.md`。
 
 已完成：
 
-- Rust workspace
-- 核心任务状态机
-- 内存版 MemoryStore
-- Grafeo MemoryStore 和往返测试
-- 任务存储和任务 API
-- 任务状态机端到端验证
-- WebSocket 事件总线和任务事件推送
-- Codex 通过任务 API 执行并进入待验收
-- Codex 执行完成后可验收为 completed
-- DWS Tool Gateway 消息发送和发送状态查询
-- 自测消息通过服务端发送成功
-- DWS IM 监听可由服务端启动和关闭
-- 监听退出会清理 DWS subscription
-- 可选自动把入站消息转为任务提案
-- 回复 API 会先标记已读，再发送消息
-- 回复成功后进入待验收，可验收为 completed
-- 风险引擎和 /api/v1/risk/evaluate
-- 默认覆盖身份、承诺、商业和敏感信息风险
-- Codex Adapter 检测和命令构造
-- DWS JSON 客户端
-- 本地 HTTP 服务骨架
-- 安装令牌鉴权
-- 健康检查、状态、Agent 检测、DWS 状态和记忆统计接口
-- 单元测试
-- DWS 真实消息、事件、已读和待办烟测
+- Rust workspace、本地 HTTP + WebSocket 服务
+- 安装令牌鉴权、CORS、回环地址访问
+- 任务状态机、JSON 持久化、审批 / 验收 / 取消
+- 消息闭环：收到消息 → 风险判断 → 提案 → 主人批准 → 标记已读 → 发送 → 回读 → 验收
+- 风险引擎和风险规则编辑、AI 体检
+- Codex 检测、任务执行和 JSONL 结果解析
+- WebSocket 事件推送和客户端断线重连
+- DWS 单聊 / 全部群 / @我 三路监听
+- DWS 群聊发送、发送后回读、低风险自动验收
+- 模型 URL / Key / 模型列表 / 上下文窗口 / 思考等级配置
+- 人设、会话画像、人设自动生成
+- 会话关系图初始化、群成员共同群关系和双向关系状态
+- 关系图三种视角和“我对他 / 他对我”关系卡
+- 图片等媒体异步下载和本地预览
+- 文档读取 / 新建 / 更新
+- 钉盘列表 / 上传 / 下载
+- AI 表格 Base 列表和记录增 / 改 / 删
+- 备份导出、噪音任务清理、开机自启、托盘提醒
+- 多企业账号单活切换、账号级数据隔离、登录/退出/删除数据
+- DWS 监听 24 小时补偿、30 天去重、指数退避和授权失效事件
+- 工具页 DWS 版本检查、升级、只读烟测和回滚
+- 日历、待办读取和基础写入
+- 写操作审批与审计后端
+- 交付物、证据和任务验收门禁
+- Agent 流式 JSONL 事件、取消、超时和 diff / 测试证据
+- 密码短语加密备份、列表、恢复和手动删除
+- 从聊天学习记忆候选、确认、忽略、关系/上下文/路径查询、Q1-Q10 查询、冲突处理和手动删除
+- 30 分钟限时完全访问授权和撤销
+- Tauri CSP 已收紧，安装令牌使用 DPAPI 保护
+- Agent 只读工具网关：任务级令牌、9 个只读工具、写工具拒绝
+- Tauri 桌面端 sidecar 启动和 NSIS 安装包
+
+当前限制：
+
+- DWS 授权失败时没有完整的恢复引导
+- Agent 令牌绑定任务、工具范围和 65 分钟有效期，任务结束立即撤销
+- Agent 直接调用 DWS CLI 已被环境清理、PATH shim 和命令检测拦截；DWS CLI 任务在派发前被拒绝
+- 系统账户隔离按主人决定不做，接受 Agent 同用户运行的残余风险
+- 写工具统一回读和幂等仍待补
+- 日程、待办真实写入暂缓（主人决定，不作为当前阻塞）
+- 加密备份已实现；换机恢复已由主人验收
+- `twin-service/main.rs` 约 7600 行，模块拆分待做
+- 主题 JSON、代码签名、自动更新尚未实现
 
 ## 环境
 
 - Rust stable / MSVC
 - Visual Studio Build Tools
 - Node.js
-- DWS CLI
-- Codex CLI
+- DWS CLI `v1.0.70`
+- Codex CLI `0.171.0-alpha.13`
 
 检查：
 
-~~~powershell
+```powershell
 rustc --version
 cargo --version
 node --version
 dws --version
 codex --version
-~~~
+```
+
+如果 `cargo` 不在 PATH 中：
+
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+```
+
+## 开发热更新（推荐）
+
+开发阶段不需要重新安装。启动一次固定开发窗口：
+
+```powershell
+cd client
+npm run dev:hot
+```
+
+- 前端：Vite HMR，保存即更新。
+- Tauri 壳层：修改 `client/src-tauri` 后由 Tauri 自动重启。
+- 后端：修改 `crates/` 后脚本自动重建 `twin-service` 并重启开发窗口。
+- 数据：使用真实本地数据目录；启动前会关闭占用 `38080` 的旧客户端。
+- 发布：只在需要交付时执行 `npm run desktop:release`，日常开发不构建安装包。
 
 ## 运行服务
 
-~~~powershell
-cargo run -p twin-service -- --bind 127.0.0.1:38080 --token dev-token --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe"
-~~~
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
+
+cargo run -p twin-service -- `
+  --bind 127.0.0.1:38080 `
+  --token dev-token `
+  --data-dir data `
+  --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
+  --workspace-root "D:\lawliet\dingtalk-digital-twin\work\workspaces" `
+  --listen-im `
+  --auto-propose-messages
+```
+
+桌面端会自动生成随机安装令牌并启动 sidecar，不需要手动执行上面的命令。
 
 ## 接口检查
 
-~~~powershell
+```powershell
 Invoke-RestMethod http://127.0.0.1:38080/health
 Invoke-RestMethod -Uri http://127.0.0.1:38080/api/v1/status -Headers @{ Authorization = "Bearer dev-token" }
 Invoke-RestMethod -Uri http://127.0.0.1:38080/api/v1/agents -Headers @{ Authorization = "Bearer dev-token" }
 Invoke-RestMethod -Uri http://127.0.0.1:38080/api/v1/dws/status -Headers @{ Authorization = "Bearer dev-token" }
-~~~
+```
+
+当前 API 的实际路由以 `crates/twin-service/src/main.rs` 的 `app()` 为准，目标契约见 `docs/contracts/01-local-api.md`。
 
 ## 测试
 
-~~~powershell
+```powershell
+$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
 cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-~~~
+```
 
-## 当前限制
+客户端：
 
-- Grafeo 已接入 MemoryStore，当前使用内存模式
-- WebSocket 事件流已实现基础版本，事件类型仍在扩充
-- Tool Gateway 已实现消息发送和状态查询，其他工具仍待实现
-- 任务 API 已有基础状态流转和回复闭环，独立审批、证据和交付物模型尚未接入
-- Codex Adapter 已接入基础任务执行，流式取消和完整交付证据尚未完成
-- Tauri 客户端尚未与 Rust 服务联调
-- 真实文档和 AI 表格写入尚未烟测
+```powershell
+cd client
+npm run build
+```
+
+v0.2 自动验证：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\verify-v02.ps1
+```
+
+脚本会启动临时服务并验证 45 项：多企业 profile、DWS 版本、Agent 网关令牌校验、日历/待办读取、审批、审计、证据门禁、记忆查询、冲突、完全访问和加密备份。
+
+未签名 release：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
+```
+
+会运行检查、v0.2 自动验证、构建 release 安装包，并生成 `release/v0.1.1/manifest.json`。任一步失败会中止，安装包不是本次构建产物也会报错。
+
+最新 SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071`。
+
+桌面安装包：
+
+```powershell
+cd client
+npm run desktop:release
+```
+
+输出：
+
+- `client\src-tauri\target\release\Lawliet.exe`
+- `client\src-tauri\target\release\bundle\nsis\Lawliet Digital Twin_0.1.1_x64-setup.exe`
+
+## 数据位置
+
+桌面端数据默认位于：
+
+```text
+%LOCALAPPDATA%\com.lawliet.digitaltwin\
+```
+
+v0.2 实际目录：
+
+```text
+install-token
+model.json
+profiles/
+  <corpId>_<userId>/
+    tasks.json
+    memory.json
+    settings.json
+    persona.json
+    persona_bootstrap.json
+    observations.json
+    risk_rules.json
+    approvals.json
+    audit.jsonl
+```
+
+`install-token` 和 `model.json` 全局共享，其余数据按账号隔离。
+
+当前安装令牌是本地文件，不是系统密钥库。令牌隔离属于后续安全整改项。
+
+## 注意事项
+
+- 不要把 DWS 凭据、API Key 或完整聊天正文写入日志
+- 修改写工具时必须同时考虑风险判断、主人确认、回读和审计
+- 修改监听逻辑时必须考虑断线、重启、重复事件和授权过期
+- 修改存储结构时必须考虑旧数据兼容和备份恢复
+- 发布正式版本前必须补代码签名和第三方许可检查

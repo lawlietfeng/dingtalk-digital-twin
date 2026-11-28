@@ -1,5 +1,7 @@
 # 任务与交付物契约 v1
 
+> 状态：目标契约。当前 Task 只有状态机、metadata 和基础存储；Deliverable、Evidence、Approval 和审计尚未持久化。字段命名以实际 Rust serde 输出为准（当前为 snake_case）。审计默认永久保留，不自动删除。
+
 ## 1. 状态机
 
 ~~~text

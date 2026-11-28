@@ -99,6 +99,8 @@ pub trait MemoryStore: Send + Sync {
         as_of: DateTime<Utc>,
     ) -> Result<GraphContext, MemoryError>;
     fn find_conflicts(&self, edge_id: &str) -> Result<Vec<MemoryConflict>, MemoryError>;
+    fn remove_node(&self, id: &str) -> Result<(), MemoryError>;
+    fn remove_edge(&self, id: &str) -> Result<(), MemoryError>;
     fn counts(&self) -> Result<(usize, usize), MemoryError>;
 }
 
@@ -205,6 +207,37 @@ impl MemoryStore for InMemoryStore {
             })
             .cloned()
             .collect())
+    }
+
+    fn remove_node(&self, id: &str) -> Result<(), MemoryError> {
+        let mut nodes = self.nodes.write().map_err(|_| MemoryError::LockPoisoned)?;
+        nodes.remove(id);
+        let mut edges = self.edges.write().map_err(|_| MemoryError::LockPoisoned)?;
+        let removed: HashSet<String> = edges
+            .values()
+            .filter(|edge| edge.from == id || edge.to == id)
+            .map(|edge| edge.id.clone())
+            .collect();
+        edges.retain(|edge_id, _| !removed.contains(edge_id));
+        let mut conflicts = self
+            .conflicts
+            .write()
+            .map_err(|_| MemoryError::LockPoisoned)?;
+        conflicts.retain(|conflict| {
+            !removed.contains(&conflict.left_edge_id) && !removed.contains(&conflict.right_edge_id)
+        });
+        Ok(())
+    }
+
+    fn remove_edge(&self, id: &str) -> Result<(), MemoryError> {
+        let mut edges = self.edges.write().map_err(|_| MemoryError::LockPoisoned)?;
+        edges.remove(id);
+        let mut conflicts = self
+            .conflicts
+            .write()
+            .map_err(|_| MemoryError::LockPoisoned)?;
+        conflicts.retain(|conflict| conflict.left_edge_id != id && conflict.right_edge_id != id);
+        Ok(())
     }
 
     fn counts(&self) -> Result<(usize, usize), MemoryError> {
@@ -437,7 +470,20 @@ impl MemoryStore for GrafeoMemoryStore {
         for _ in 0..depth {
             let mut next = Vec::new();
             for current in frontier {
-                for edge in self.current_edges_from(&current, as_of)? {
+                let outgoing = self.current_edges_from(&current, as_of)?;
+                let incoming = {
+                    let result = self.execute(&format!(
+                        "MATCH (b:TwinNode)-[e:TwinEdge]->(a:TwinNode {{id: {}}}) RETURN e.id, b.id, a.id, e.relation, e.valid_from, e.valid_to, e.confidence, e.status, e.sources, e.props",
+                        quote(&current)
+                    ))?;
+                    result
+                        .rows()
+                        .iter()
+                        .filter_map(|row| parse_edge(row))
+                        .filter(|edge| edge.is_current(as_of))
+                        .collect::<Vec<_>>()
+                };
+                for edge in outgoing.into_iter().chain(incoming) {
                     let other = if edge.from == current {
                         edge.to.clone()
                     } else {
@@ -478,6 +524,18 @@ impl MemoryStore for GrafeoMemoryStore {
             })
             .cloned()
             .collect())
+    }
+
+    fn remove_node(&self, id: &str) -> Result<(), MemoryError> {
+        let id = quote(id);
+        self.execute(&format!("MATCH (n:TwinNode {{id: {id}}}) DETACH DELETE n"))?;
+        Ok(())
+    }
+
+    fn remove_edge(&self, id: &str) -> Result<(), MemoryError> {
+        let id = quote(id);
+        self.execute(&format!("MATCH ()-[e:TwinEdge {{id: {id}}}]->() DELETE e"))?;
+        Ok(())
     }
 
     fn counts(&self) -> Result<(usize, usize), MemoryError> {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Boxes, Code2, Cpu, Lock, PlugZap, Settings2, Shield, ShieldAlert, Sparkles } from 'lucide-react';
 import type { TwinData } from '../hooks/useTwin';
 import type { ModelConfig } from '../lib/types';
 import type { TwinApi } from '../lib/api';
@@ -38,8 +39,25 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
   const [permission, setPermission] = useState<string>(() => window.localStorage.getItem(PERMISSION_KEY) ?? 'isolated');
   const [fullOpen, setFullOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [fullExpires, setFullExpires] = useState<string | null>(null);
+  const [fullBusy, setFullBusy] = useState(false);
 
   const codex = useMemo(() => data.agents.find((agent) => agent.id === 'codex'), [data.agents]);
+  useEffect(() => {
+    let alive = true;
+    void api.permissions().then((result) => {
+      if (!alive) return;
+      setFullExpires(result.full_access ? result.expires_at : null);
+      if (result.full_access) {
+        setPermission('full');
+        window.localStorage.setItem(PERMISSION_KEY, 'full');
+      }
+    }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -184,7 +202,25 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
     }
     setPermission('isolated');
     window.localStorage.setItem(PERMISSION_KEY, 'isolated');
+    setFullExpires(null);
+    void api.stopFullAccess().catch(() => {});
     toast('已切换到隔离工作区。');
+  }
+
+  async function enableFullAccess() {
+    setFullBusy(true);
+    try {
+      const result = await api.startFullAccess(30);
+      setPermission('full');
+      window.localStorage.setItem(PERMISSION_KEY, 'full');
+      setFullExpires(result.expires_at);
+      setFullOpen(false);
+      toast('完全访问已开启，30 分钟后自动收回。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '开启完全访问失败');
+    } finally {
+      setFullBusy(false);
+    }
   }
 
   return (
@@ -192,7 +228,8 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
       <div className="model-card stagger-in">
         <section className="panel">
           <div className="panel-header">
-            <div>
+            <div className="panel-title">
+              <Cpu size={15} strokeWidth={1.8} />
               <h2>核心模型</h2>
             </div>
             <span className={`badge ${model.baseUrl && model.model ? 'sage' : 'neutral'}`}>
@@ -224,33 +261,31 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
               <div className="field-row">
                 <label className="field-label">
                   模型
-                  <input
-                    className="field-input"
-                    value={model.model}
-                    placeholder="手动填写或从列表选择"
-                    list="model-options"
-                    onChange={(event) => setModel({ ...model, model: event.target.value })}
-                  />
-                  <datalist id="model-options">
-                    {models.map((item) => (
-                      <option key={item} value={item} />
-                    ))}
-                  </datalist>
+                  {models.length > 0 ? (
+                    <select
+                      className="field-select"
+                      value={model.model}
+                      onChange={(event) => setModel((prev) => ({ ...prev, model: event.target.value }))}
+                    >
+                      {model.model && !models.includes(model.model) ? (
+                        <option value={model.model}>{model.model}</option>
+                      ) : null}
+                      {!model.model ? <option value="">请选择模型</option> : null}
+                      {models.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      className="field-input"
+                      value={model.model}
+                      placeholder="手动填写，或获取模型列表后选择"
+                      onChange={(event) => setModel({ ...model, model: event.target.value })}
+                    />
+                  )}
                 </label>
-                {models.length > 0 ? (
-                  <div className="model-options">
-                    {models.slice(0, 16).map((item) => (
-                      <button
-                        key={item}
-                        className={`model-chip${model.model === item ? ' active' : ''}`}
-                        type="button"
-                        onClick={() => setModel((prev) => ({ ...prev, model: item }))}
-                      >
-                        {item}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
                 <label className="field-label">
                   上下文窗口
                   <select
@@ -299,7 +334,7 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
                   </button>
                 ) : null}
               </div>
-              <p className="form-hint">配置只保存在本机。服务端不会上传 URL 或密钥。</p>
+
             </div>
           ) : (
             <>
@@ -315,8 +350,14 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
                 </div>
               </div>
               <div className="detail-actions">
-                <button className="button primary" type="button" onClick={testConnection}>测试连接</button>
-                <button className="button" type="button" onClick={() => setEditing(true)}>修改配置</button>
+                <button className="button primary" type="button" onClick={testConnection}>
+                  <PlugZap size={14} strokeWidth={1.9} />
+                  测试连接
+                </button>
+                <button className="button" type="button" onClick={() => setEditing(true)}>
+                  <Settings2 size={14} strokeWidth={1.8} />
+                  修改配置
+                </button>
               </div>
             </>
           )}
@@ -324,7 +365,8 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
 
         <section className="panel">
           <div className="panel-header">
-            <div>
+            <div className="panel-title">
+              <Shield size={15} strokeWidth={1.8} />
               <h2>工作区权限</h2>
             </div>
           </div>
@@ -334,26 +376,34 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
               type="button"
               onClick={() => choosePermission('isolated')}
             >
-              <div className="permission-title">隔离工作区 <span className="badge sage">默认</span></div>
-              <div className="permission-copy">只挂载指定仓库，限制网络和密钥，任务结束保留快照。</div>
+              <div className="permission-title"><Lock size={15} strokeWidth={1.8} />隔离工作区 <span className="badge sage">默认</span></div>
+              <div className="permission-copy">仅指定仓库 · 任务结束保留快照</div>
             </button>
             <button
               className={`permission-option${permission === 'full' ? ' selected' : ''}`}
               type="button"
               onClick={() => choosePermission('full')}
             >
-              <div className="permission-title">完全访问 <span className="badge blue">高级</span></div>
-              <div className="permission-copy">可读取任意目录并执行系统命令。需要二次验证，高风险动作仍然确认。</div>
+              <div className="permission-title"><ShieldAlert size={15} strokeWidth={1.8} />完全访问 <span className="badge blue">高级</span></div>
+              <div className="permission-copy">任意目录 · 系统命令 · 二次验证</div>
             </button>
           </div>
-          <div className="permission-warning">聊天内容不能开启完全访问。只有客户端里的主人可以授权。</div>
+          <div className="permission-warning compact"><Lock size={13} strokeWidth={1.8} />完全访问仅限客户端授权</div>
+          {fullExpires ? (
+            <div className="permission-warning">
+              完全访问已开启，到期时间：{new Date(fullExpires).toLocaleString()}
+              <button className="link-button danger" type="button" onClick={() => { setPermission('isolated'); setFullExpires(null); void api.stopFullAccess(); toast('完全访问已撤销。'); }}>
+                立即撤销
+              </button>
+            </div>
+          ) : null}
         </section>
       </div>
 
       <div className="agent-grid">
         <article className="agent-card stagger-in">
           <div className="agent-top">
-            <div className="agent-icon">C</div>
+            <div className="agent-icon"><Code2 size={19} strokeWidth={1.7} /></div>
             <div>
               <div className="agent-name">Codex</div>
               <div className="agent-sub">{codex?.version ?? '未检测到 codex'}</div>
@@ -375,7 +425,7 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
 
         <article className="agent-card stagger-in">
           <div className="agent-top">
-            <div className="agent-icon sage">A</div>
+            <div className="agent-icon sage"><Sparkles size={19} strokeWidth={1.7} /></div>
             <div>
               <div className="agent-name">Claude Code</div>
               <div className="agent-sub">Adapter 预留</div>
@@ -395,7 +445,7 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
 
         <article className="agent-card stagger-in">
           <div className="agent-top">
-            <div className="agent-icon">D</div>
+            <div className="agent-icon"><Boxes size={19} strokeWidth={1.7} /></div>
             <div>
               <div className="agent-name">自定义 Agent</div>
               <div className="agent-sub">标准协议接入</div>
@@ -418,13 +468,9 @@ export function Agents({ data, api }: { data: TwinData; api: TwinApi }) {
         open={fullOpen}
         title="开启完全访问"
         confirmLabel="验证并开启"
+        busy={fullBusy}
         onCancel={() => setFullOpen(false)}
-        onConfirm={() => {
-          setPermission('full');
-          window.localStorage.setItem(PERMISSION_KEY, 'full');
-          setFullOpen(false);
-          toast('完全访问已开启，状态会持续显示。高风险动作仍然需要确认。');
-        }}
+        onConfirm={() => void enableFullAccess()}
       >
         <p>允许 Agent 读取任意目录并执行系统命令。授权默认 30 分钟后自动收回，可在设置里关闭。</p>
       </Modal>

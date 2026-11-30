@@ -101,6 +101,16 @@ cargo run -p twin-service -- `
   --auto-propose-messages
 ```
 
+### 单元测试
+
+```powershell
+cargo test --workspace
+cd client
+npm run test
+```
+
+真实钉钉、DWS、模型和桌面交互验收由主人执行。
+
 ### v0.2 自动验证
 
 ```powershell

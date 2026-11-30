@@ -166,3 +166,108 @@ pub fn triage(content: &str, my_name: &str) -> (&'static str, String) {
     }
     ("ignore", "无明显指向".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn observation(message_id: &str, status: &str) -> Observation {
+        Observation {
+            id: String::new(),
+            conversation_id: "conversation-1".to_string(),
+            conversation_name: "项目群".to_string(),
+            message_id: message_id.to_string(),
+            sender: "Alice".to_string(),
+            sender_open_dingtalk_id: "open-1".to_string(),
+            content: "请问能确认一下吗？".to_string(),
+            create_time: "2026-11-30 10:00:00".to_string(),
+            status: status.to_string(),
+            reason: "包含提问".to_string(),
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn triage_distinguishes_empty_related_candidate_and_ignored() {
+        assert_eq!(triage("   ", "林锋"), ("ignore", "空消息".to_string()));
+        assert_eq!(
+            triage("林锋你看一下", "林锋"),
+            ("related", "提到你".to_string())
+        );
+        assert_eq!(
+            triage("这个怎么处理？", "林锋"),
+            ("candidate", "包含提问或请求".to_string())
+        );
+        assert_eq!(triage("收到", "林锋"), ("ignore", "无明显指向".to_string()));
+    }
+
+    #[test]
+    fn add_assigns_id_and_lists_newest_first() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("observations.json");
+        let store = ObservationStore::open(&path);
+
+        let first = store.add(observation("m1", "candidate")).unwrap();
+        let second = store.add(observation("m2", "candidate")).unwrap();
+
+        assert!(!first.id.is_empty());
+        assert_ne!(first.id, second.id);
+        let items = store.list(10);
+        assert_eq!(items[0].message_id, "m2");
+        assert_eq!(items[1].message_id, "m1");
+        assert!(store.has_message("conversation-1", "m1"));
+        assert!(!store.has_message("conversation-2", "m1"));
+    }
+
+    #[test]
+    fn active_list_skips_dismissed_ignored_and_promoted() {
+        let dir = tempdir().unwrap();
+        let store = ObservationStore::open(dir.path().join("observations.json"));
+        store.add(observation("active", "candidate")).unwrap();
+        store.add(observation("dismissed", "dismissed")).unwrap();
+        store.add(observation("ignored", "ignored")).unwrap();
+        store.add(observation("promoted", "promoted")).unwrap();
+
+        let active = store.list_active(10);
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].message_id, "active");
+    }
+
+    #[test]
+    fn promote_by_message_marks_matching_item() {
+        let dir = tempdir().unwrap();
+        let store = ObservationStore::open(dir.path().join("observations.json"));
+        let item = store.add(observation("m1", "candidate")).unwrap();
+
+        store.promote_by_message("conversation-1", "m1");
+
+        assert_eq!(store.get(&item.id).unwrap().status, "promoted");
+    }
+
+    #[test]
+    fn set_analysis_updates_status_and_reason_and_persists() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("observations.json");
+        let store = ObservationStore::open(&path);
+        let item = store.add(observation("m1", "candidate")).unwrap();
+
+        let updated = store
+            .set_analysis(&item.id, "related", "模型判断与主人相关")
+            .unwrap();
+        assert_eq!(updated.status, "related");
+        assert_eq!(updated.reason, "模型判断与主人相关");
+
+        let reopened = ObservationStore::open(&path);
+        assert_eq!(reopened.get(&item.id).unwrap().status, "related");
+    }
+
+    #[test]
+    fn missing_observation_returns_error() {
+        let dir = tempdir().unwrap();
+        let store = ObservationStore::open(dir.path().join("observations.json"));
+        assert!(store.set_status("missing", "dismissed").is_err());
+        assert!(store.set_analysis("missing", "related", "reason").is_err());
+        assert!(store.get("missing").is_none());
+    }
+}

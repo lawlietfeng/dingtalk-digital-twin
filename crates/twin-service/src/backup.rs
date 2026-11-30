@@ -192,3 +192,108 @@ pub fn delete_backup(data_dir: &Path, file_name: &str) -> Result<(), String> {
     let path = safe_backup_path(data_dir, file_name)?;
     std::fs::remove_file(path).map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn seed(data_dir: &Path) {
+        std::fs::write(data_dir.join("tasks.json"), r#"{"tasks":["one"]}"#).unwrap();
+        std::fs::write(data_dir.join("settings.json"), r#"{"notifications":true}"#).unwrap();
+        std::fs::write(data_dir.join("audit.jsonl"), "{\"event\":\"one\"}\n").unwrap();
+        std::fs::write(data_dir.join("ignored.txt"), "not backed up").unwrap();
+    }
+
+    #[test]
+    fn rejects_short_passphrase() {
+        let dir = tempdir().unwrap();
+        assert_eq!(
+            create_backup(dir.path(), "short").unwrap_err(),
+            "备份密码至少 8 位"
+        );
+    }
+
+    #[test]
+    fn backup_restore_round_trip_and_pre_restore_snapshot() {
+        let dir = tempdir().unwrap();
+        seed(dir.path());
+        let backup = create_backup(dir.path(), "correct-password").unwrap();
+        assert!(backup.size > 0);
+        assert!(backup.file_name.starts_with("lawliet-backup-"));
+
+        std::fs::write(dir.path().join("tasks.json"), r#"{"tasks":["modified"]}"#).unwrap();
+        restore_backup(dir.path(), &backup.file_name, "correct-password").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("tasks.json")).unwrap(),
+            r#"{"tasks":["one"]}"#
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("settings.json")).unwrap(),
+            r#"{"notifications":true}"#
+        );
+        let snapshots = std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("pre-restore-")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(snapshots[0].path().join("tasks.json")).unwrap(),
+            r#"{"tasks":["modified"]}"#
+        );
+    }
+
+    #[test]
+    fn wrong_password_and_tampered_file_are_rejected() {
+        let dir = tempdir().unwrap();
+        seed(dir.path());
+        let backup = create_backup(dir.path(), "correct-password").unwrap();
+
+        assert!(restore_backup(dir.path(), &backup.file_name, "wrong-password").is_err());
+
+        let path = dir.path().join("backups").join(&backup.file_name);
+        let mut envelope: BackupEnvelope =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        envelope.plaintext_hash = "tampered".to_string();
+        std::fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        assert!(restore_backup(dir.path(), &backup.file_name, "correct-password").is_err());
+    }
+
+    #[test]
+    fn list_only_returns_backup_files_and_delete_removes_one() {
+        let dir = tempdir().unwrap();
+        seed(dir.path());
+        let backup = create_backup(dir.path(), "correct-password").unwrap();
+        std::fs::write(dir.path().join("backups/not-a-backup.txt"), "ignore").unwrap();
+
+        let items = list_backups(dir.path());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].file_name, backup.file_name);
+
+        delete_backup(dir.path(), &backup.file_name).unwrap();
+        assert!(list_backups(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn unsafe_backup_names_are_rejected() {
+        let dir = tempdir().unwrap();
+        seed(dir.path());
+        let _ = create_backup(dir.path(), "correct-password").unwrap();
+
+        assert_eq!(
+            restore_backup(dir.path(), "../tasks.json", "correct-password").unwrap_err(),
+            "备份文件名非法"
+        );
+        assert_eq!(
+            delete_backup(dir.path(), "nested/file.json").unwrap_err(),
+            "备份文件名非法"
+        );
+    }
+}

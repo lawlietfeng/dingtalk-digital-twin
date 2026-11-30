@@ -99,3 +99,57 @@ impl SettingsStore {
         Ok(settings)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn partial_json_uses_defaults_and_keeps_explicit_values() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"notifications":false,"group_mode":"all"}"#).unwrap();
+
+        let settings = SettingsStore::open(&path).get();
+        assert!(!settings.notifications);
+        assert_eq!(settings.group_mode, "all");
+        assert!(settings.auto_draft);
+        assert!(settings.auto_verify_low_risk);
+        assert_eq!(settings.media_dir, "work/media");
+        assert!(settings.noise_keywords.contains(&"系统消息".to_string()));
+    }
+
+    #[test]
+    fn set_persists_and_reloads_settings() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let store = SettingsStore::open(&path);
+        let settings = Settings {
+            auto_draft: false,
+            auto_verify_low_risk: false,
+            notifications: false,
+            group_mode: "all".to_string(),
+            noise_keywords: vec!["测试".to_string()],
+            media_dir: "custom/media".to_string(),
+        };
+
+        store.set(settings.clone()).unwrap();
+        let reopened = SettingsStore::open(&path).get();
+        assert!(!reopened.auto_draft);
+        assert_eq!(reopened.group_mode, "all");
+        assert_eq!(reopened.noise_keywords, vec!["测试"]);
+        assert_eq!(reopened.media_dir, "custom/media");
+    }
+
+    #[test]
+    fn invalid_file_falls_back_to_defaults() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "not-json").unwrap();
+
+        let settings = SettingsStore::open(&path).get();
+        assert!(settings.auto_draft);
+        assert_eq!(settings.group_mode, "at_me");
+    }
+}

@@ -72,3 +72,56 @@ impl ListenerStateStore {
         let _ = self.persist(&state);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn mark_seen_deduplicates_and_persists() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("listener_state.json");
+        let store = ListenerStateStore::open(&path);
+
+        assert!(store.mark_seen("message-1"));
+        assert!(!store.mark_seen("message-1"));
+        assert!(path.is_file());
+
+        let reopened = ListenerStateStore::open(&path);
+        assert!(!reopened.mark_seen("message-1"));
+        assert!(reopened.mark_seen("message-2"));
+    }
+
+    #[test]
+    fn old_seen_messages_are_pruned() {
+        let dir = tempdir().unwrap();
+        let store = ListenerStateStore::open(dir.path().join("listener_state.json"));
+        {
+            let mut state = store.state.write().unwrap();
+            state
+                .seen_messages
+                .insert("old".to_string(), Utc::now() - Duration::days(31));
+        }
+
+        assert!(store.mark_seen("new"));
+        let state = store.state.read().unwrap();
+        assert!(!state.seen_messages.contains_key("old"));
+        assert!(state.seen_messages.contains_key("new"));
+    }
+
+    #[test]
+    fn conversation_watermark_round_trips() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("listener_state.json");
+        let store = ListenerStateStore::open(&path);
+        let at = Utc::now() - Duration::minutes(5);
+
+        store.set_last_seen("conversation-1", at);
+        assert_eq!(store.last_seen("conversation-1"), Some(at));
+        assert_eq!(store.last_seen("missing"), None);
+
+        let reopened = ListenerStateStore::open(&path);
+        assert_eq!(reopened.last_seen("conversation-1"), Some(at));
+    }
+}

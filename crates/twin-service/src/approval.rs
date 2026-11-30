@@ -203,3 +203,153 @@ pub fn hash_payload(value: &Value) -> String {
     hasher.update(serde_json::to_vec(&canonicalize(value)).unwrap_or_default());
     format!("{:x}", hasher.finalize())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn create_pending(store: &ApprovalStore) -> ApprovalRecord {
+        store
+            .create(
+                Some("task-1".to_string()),
+                "dingtalk.calendar.create".to_string(),
+                "calendar:new".to_string(),
+                &json!({
+                    "title": "评审",
+                    "time": {"start": "2026-12-01T10:00:00Z", "end": "2026-12-01T11:00:00Z"}
+                }),
+                "L2".to_string(),
+            )
+            .expect("create approval")
+    }
+
+    #[test]
+    fn payload_hash_is_canonical_for_object_key_order() {
+        let left = json!({"b": 2, "a": {"y": 2, "x": 1}});
+        let right = json!({"a": {"x": 1, "y": 2}, "b": 2});
+        assert_eq!(hash_payload(&left), hash_payload(&right));
+        assert_ne!(hash_payload(&left), hash_payload(&json!({"a": 1})));
+    }
+
+    #[test]
+    fn create_persists_pending_approval() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("approvals.json");
+        let store = ApprovalStore::open(&path);
+
+        let record = create_pending(&store);
+
+        assert_eq!(record.status, "pending");
+        assert!(record.approved_at.is_none());
+        assert!(record.expires_at > record.created_at);
+        assert!(path.is_file());
+        let reopened = ApprovalStore::open(&path);
+        assert_eq!(reopened.list(None).len(), 1);
+        assert_eq!(reopened.list(Some("pending")).len(), 1);
+    }
+
+    #[test]
+    fn approved_approval_can_only_be_consumed_once() {
+        let dir = tempdir().unwrap();
+        let store = ApprovalStore::open(dir.path().join("approvals.json"));
+        let record = create_pending(&store);
+        let payload = json!({
+            "title": "评审",
+            "time": {"start": "2026-12-01T10:00:00Z", "end": "2026-12-01T11:00:00Z"}
+        });
+
+        let approved = store.approve(&record.approval_id).unwrap();
+        assert_eq!(approved.status, "approved");
+        let consumed = store
+            .consume(
+                &record.approval_id,
+                "dingtalk.calendar.create",
+                "calendar:new",
+                &payload,
+            )
+            .unwrap();
+        assert_eq!(consumed.status, "used");
+        assert!(
+            store
+                .consume(
+                    &record.approval_id,
+                    "dingtalk.calendar.create",
+                    "calendar:new",
+                    &payload,
+                )
+                .is_err()
+        );
+        assert_eq!(store.list(Some("used")).len(), 1);
+    }
+
+    #[test]
+    fn consume_rejects_target_and_payload_changes() {
+        let dir = tempdir().unwrap();
+        let store = ApprovalStore::open(dir.path().join("approvals.json"));
+        let record = create_pending(&store);
+        store.approve(&record.approval_id).unwrap();
+        let payload = json!({
+            "title": "评审",
+            "time": {"start": "2026-12-01T10:00:00Z", "end": "2026-12-01T11:00:00Z"}
+        });
+
+        assert_eq!(
+            store
+                .consume(&record.approval_id, "other.tool", "calendar:new", &payload)
+                .unwrap_err(),
+            "approval target mismatch"
+        );
+        assert_eq!(
+            store
+                .consume(
+                    &record.approval_id,
+                    "dingtalk.calendar.create",
+                    "calendar:new",
+                    &json!({"title": "已修改"})
+                )
+                .unwrap_err(),
+            "approval payload changed"
+        );
+    }
+
+    #[test]
+    fn rejected_approval_cannot_be_approved() {
+        let dir = tempdir().unwrap();
+        let store = ApprovalStore::open(dir.path().join("approvals.json"));
+        let record = create_pending(&store);
+
+        let rejected = store.reject(&record.approval_id).unwrap();
+        assert_eq!(rejected.status, "rejected");
+        assert!(rejected.rejected_at.is_some());
+        assert_eq!(
+            store.approve(&record.approval_id).unwrap_err(),
+            "approval is rejected"
+        );
+    }
+
+    #[test]
+    fn expired_approval_is_marked_and_rejected() {
+        let dir = tempdir().unwrap();
+        let store = ApprovalStore::open(dir.path().join("approvals.json"));
+        let record = create_pending(&store);
+        {
+            let mut records = store.records.write().unwrap();
+            records[0].expires_at = Utc::now() - Duration::seconds(1);
+        }
+
+        assert_eq!(
+            store.approve(&record.approval_id).unwrap_err(),
+            "approval expired"
+        );
+        assert_eq!(store.list(None)[0].status, "expired");
+    }
+
+    #[test]
+    fn missing_approval_returns_not_found() {
+        let dir = tempdir().unwrap();
+        let store = ApprovalStore::open(dir.path().join("approvals.json"));
+        assert_eq!(store.approve("missing").unwrap_err(), "approval not found");
+    }
+}

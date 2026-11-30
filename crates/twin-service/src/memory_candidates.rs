@@ -121,3 +121,94 @@ impl MemoryCandidateStore {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn node(id: &str, label: &str) -> Node {
+        Node {
+            id: id.to_string(),
+            kind: twin_memory::NodeKind::Person,
+            label: label.to_string(),
+            properties: json!({"department": "研发"}),
+        }
+    }
+
+    fn candidate(store: &MemoryCandidateStore, confidence: f32) -> MemoryCandidate {
+        store
+            .create(
+                node("person:alice", "Alice"),
+                node("person:bob", "Bob"),
+                "collaborates_with".to_string(),
+                confidence,
+                vec!["chat".to_string()],
+                LearningSources::default(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn create_clamps_confidence_and_persists() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("memory_candidates.json");
+        let store = MemoryCandidateStore::open(&path);
+
+        let created = candidate(&store, 1.5);
+        assert_eq!(created.confidence, 1.0);
+        assert_eq!(created.status, "pending");
+        assert!(path.is_file());
+        assert_eq!(store.list(Some("pending")).len(), 1);
+        assert_eq!(store.list(Some("accepted")).len(), 0);
+        assert_eq!(
+            store.get(&created.candidate_id).unwrap().relation,
+            "collaborates_with"
+        );
+    }
+
+    #[test]
+    fn status_transition_is_one_way() {
+        let dir = tempdir().unwrap();
+        let store = MemoryCandidateStore::open(dir.path().join("memory_candidates.json"));
+        let created = candidate(&store, 0.8);
+
+        let accepted = store.set_status(&created.candidate_id, "accepted").unwrap();
+        assert_eq!(accepted.status, "accepted");
+        assert_eq!(
+            store
+                .set_status(&created.candidate_id, "rejected")
+                .unwrap_err(),
+            "memory candidate is accepted"
+        );
+    }
+
+    #[test]
+    fn persisted_candidate_survives_reopen() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("memory_candidates.json");
+        let store = MemoryCandidateStore::open(&path);
+        let created = candidate(&store, -1.0);
+        assert_eq!(created.confidence, 0.0);
+
+        let reopened = MemoryCandidateStore::open(&path);
+        let loaded = reopened.get(&created.candidate_id).unwrap();
+        assert_eq!(loaded.from_node.label, "Alice");
+        assert_eq!(loaded.to_node.label, "Bob");
+    }
+
+    #[test]
+    fn unknown_candidate_returns_error() {
+        let dir = tempdir().unwrap();
+        let store = MemoryCandidateStore::open(dir.path().join("memory_candidates.json"));
+        assert_eq!(
+            store.get("missing").unwrap_err(),
+            "memory candidate not found"
+        );
+        assert_eq!(
+            store.set_status("missing", "accepted").unwrap_err(),
+            "memory candidate not found"
+        );
+    }
+}

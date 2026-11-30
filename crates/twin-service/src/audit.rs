@@ -83,3 +83,75 @@ impl AuditStore {
         records
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn record(store: &AuditStore, summary: &str) -> AuditRecord {
+        store
+            .record(
+                Some("task-1".to_string()),
+                "dingtalk.calendar.create",
+                "calendar:new",
+                "L2",
+                Some("approval-1".to_string()),
+                "succeeded",
+                summary,
+                Some("hash".to_string()),
+                None,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn records_are_appended_and_listed_newest_first() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("nested/audit.jsonl");
+        let store = AuditStore::open(&path);
+
+        record(&store, "first");
+        record(&store, "second");
+
+        assert!(path.is_file());
+        let items = store.list(10);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].summary, "second");
+        assert_eq!(items[1].summary, "first");
+        assert_eq!(items[0].tool, "dingtalk.calendar.create");
+        assert_eq!(items[0].risk_level, "L2");
+    }
+
+    #[test]
+    fn list_limit_is_clamped_and_newest_records_selected() {
+        let dir = tempdir().unwrap();
+        let store = AuditStore::open(dir.path().join("audit.jsonl"));
+        record(&store, "old");
+        record(&store, "new");
+
+        assert_eq!(store.list(0).len(), 1);
+        assert_eq!(store.list(0)[0].summary, "new");
+        assert_eq!(store.list(5000).len(), 2);
+    }
+
+    #[test]
+    fn malformed_lines_are_skipped_and_missing_file_is_empty() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("audit.jsonl");
+        let store = AuditStore::open(&path);
+        assert!(store.list(10).is_empty());
+
+        record(&store, "valid");
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"not-json\n")
+            .unwrap();
+
+        let items = store.list(10);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].summary, "valid");
+    }
+}

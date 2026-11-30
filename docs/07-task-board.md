@@ -2,14 +2,15 @@
 
 更新时间：2026-11-30
 当前版本：v0.1.1 开发者预览版（macOS 预览修复已整理）
-用途：唯一剩余任务清单。状态以自动验证和真实验收结果为准。
+用途：唯一剩余任务清单。状态以单元测试和主人功能验收结果为准。
 
 ## 1. 进度快照
 
 | 项目 | 结果 |
 |---|---|
-| Rust 测试 | 70 项通过（`twin-service` 48 项） |
+| Rust 测试 | 109 项通过（`twin-service` 87 项） |
 | 自动验证 | `scripts\verify-v02.ps1` 45 项通过 |
+| 前端测试 | Vitest 51 项通过；覆盖率语句 75.43% |
 | 前端构建 | `npm run build` 通过 |
 | 未签名 release | 本次重新构建；SHA256 `7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071` |
 | DWS | Windows 验证环境 v1.0.70；macOS 本机 npm 安装 v1.0.66，待升级 |
@@ -172,7 +173,9 @@ cargo test --workspace
 
 # 前端
 cd client
+npm run test
 npm run build
+npm run lint
 
 # 完整 release
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1

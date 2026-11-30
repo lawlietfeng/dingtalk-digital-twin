@@ -14,7 +14,7 @@
 
 ### 验证结果
 
-- Rust workspace 70 项测试通过（`twin-service` 48 项）；`cargo clippy --workspace --all-targets -- -D warnings`、格式和差异检查通过。前端构建通过；lint 退出成功，仍有 22 条警告。
+- Rust workspace 109 项测试通过（`twin-service` 87 项）；前端 Vitest 51 项测试通过；`cargo clippy --workspace --all-targets -- -D warnings`、格式和差异检查通过。前端构建通过；lint 退出成功，仍有既有 React effect 警告。
 - 在 macOS 原生桌面客户端用模拟 DWS 和模型验证了「收消息 → 出草稿 → 手动确认发送并回读」、已有画像的重新生成与取消、快捷键、附件打开、关闭窗口后继续运行及重新打开。原生保存对话框已验证打开和取消。
 - 两种 DMG 均通过校验并成功挂载。应用与内置服务的架构匹配，最低系统版本均为 macOS 11.0。Intel 应用和服务在 Apple 芯片 Mac 的 Rosetta 下启动过，尚待 Intel 实机验收。
 - 在隔离环境验证了客户端管理版 DWS 升级与回滚，以及 npm 从 1.0.66 升到 1.0.70。`dev:hot` 已验证检测变更、重新构建并启动服务。

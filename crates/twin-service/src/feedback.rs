@@ -162,3 +162,93 @@ impl RelationshipFeedbackStore {
         items.iter().rev().take(limit).cloned().collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn item(verdict: &str, days_ago: i64) -> RelationshipFeedback {
+        RelationshipFeedback {
+            feedback_id: Uuid::new_v4().to_string(),
+            task_id: "task".to_string(),
+            target_id: "person:alice".to_string(),
+            verdict: verdict.to_string(),
+            content: String::new(),
+            created_at: Utc::now() - chrono::Duration::days(days_ago),
+        }
+    }
+
+    fn store_with(
+        items: Vec<RelationshipFeedback>,
+    ) -> (tempfile::TempDir, RelationshipFeedbackStore) {
+        let dir = tempdir().unwrap();
+        let store = RelationshipFeedbackStore::open(dir.path().join("feedback.json"));
+        *store.items.write().unwrap() = items;
+        store.persist(&store.items.read().unwrap()).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn create_truncates_content_and_persists() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("feedback.json");
+        let store = RelationshipFeedbackStore::open(&path);
+        let content = "好".repeat(2100);
+
+        let created = store
+            .create("task-1", "person:alice", "like", &content)
+            .unwrap();
+        assert_eq!(created.content.chars().count(), 2000);
+        assert_eq!(store.list(10).len(), 1);
+        assert!(path.is_file());
+
+        let reopened = RelationshipFeedbackStore::open(&path);
+        assert_eq!(reopened.list(10)[0].feedback_id, created.feedback_id);
+    }
+
+    #[test]
+    fn summary_counts_and_smooths_like_rate() {
+        let (_dir, store) = store_with(vec![item("like", 1), item("like", 2), item("not_like", 3)]);
+
+        let summary = store.summary();
+        assert_eq!(summary.total, 3);
+        assert_eq!(summary.like, 2);
+        assert_eq!(summary.not_like, 1);
+        assert!((summary.like_rate - 0.6).abs() < f32::EPSILON);
+        assert_eq!(summary.trend, "insufficient");
+    }
+
+    #[test]
+    fn trend_requires_five_recent_samples_then_marks_new() {
+        let (_dir, store) = store_with(vec![item("like", 1)]);
+        assert_eq!(store.summary().trend, "insufficient");
+
+        let recent = (0..5).map(|_| item("like", 1)).collect::<Vec<_>>();
+        let (_dir2, store2) = store_with(recent);
+        assert_eq!(store2.summary().trend, "new");
+    }
+
+    #[test]
+    fn trend_marks_improving_and_declining() {
+        let mut improving = (0..5).map(|_| item("like", 1)).collect::<Vec<_>>();
+        improving.extend((0..5).map(|_| item("not_like", 8)));
+        let (_dir, store) = store_with(improving);
+        assert_eq!(store.summary().trend, "improving");
+
+        let mut declining = (0..5).map(|_| item("not_like", 1)).collect::<Vec<_>>();
+        declining.extend((0..5).map(|_| item("like", 8)));
+        let (_dir2, store2) = store_with(declining);
+        assert_eq!(store2.summary().trend, "declining");
+    }
+
+    #[test]
+    fn list_returns_newest_first_and_respects_limit() {
+        let (_dir, store) = store_with(vec![item("like", 5), item("not_like", 2), item("like", 1)]);
+
+        let items = store.list(2);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].verdict, "like");
+        assert_eq!(items[1].verdict, "not_like");
+    }
+}

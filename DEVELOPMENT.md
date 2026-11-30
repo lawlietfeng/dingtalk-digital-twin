@@ -132,8 +132,12 @@ cargo test --workspace
 
 ```powershell
 cd client
+npm run test
 npm run build
+npm run lint
 ```
+
+`npm run test:coverage` 可生成前端覆盖率报告。
 
 v0.2 自动验证：
 

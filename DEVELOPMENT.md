@@ -167,6 +167,8 @@ Windows NSIS SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076
 
 桌面安装包：
 
+安装包可在本地目标平台或 GitHub Actions 原生平台 Runner 构建，不使用 macOS 交叉编译 Windows 安装包。
+
 ```powershell
 cd client
 npm run desktop:release

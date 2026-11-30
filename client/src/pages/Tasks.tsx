@@ -9,6 +9,7 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   ClipboardCheck,
@@ -25,7 +26,6 @@ import {
   RotateCcw,
   Search,
   Send,
-  ShieldCheck,
   Sparkles,
   X,
   XCircle,
@@ -128,6 +128,43 @@ function mergeTaskMessages(incoming: TaskMessage[], previous: TaskMessage[]): Ta
   });
 }
 
+function findScrollContainer(element: HTMLElement | null): HTMLElement | null {
+  let current = element?.parentElement ?? null;
+  while (current) {
+    const overflowY = window.getComputedStyle(current).overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll') return current;
+    if (!overflowY && current.classList.contains('detail-scroll')) return current;
+    current = current.parentElement;
+  }
+  return null;
+}
+
+function setScrollTop(container: HTMLElement, top: number) {
+  const next = Math.max(0, top);
+  if (typeof container.scrollTo === 'function') {
+    container.scrollTo({ top: next, behavior: 'auto' });
+  } else {
+    container.scrollTop = next;
+  }
+}
+
+function latestMessageScrollTarget(list: HTMLElement): { container: HTMLElement; top: number } | null {
+  const container = findScrollContainer(list);
+  const latestMessage = list.lastElementChild;
+  if (!container || !(latestMessage instanceof HTMLElement)) return null;
+  const containerRect = container.getBoundingClientRect();
+  const latestRect = latestMessage.getBoundingClientRect();
+  let visibleBottom = containerRect.bottom;
+  const bottomStack = container.closest('.task-detail')?.querySelector<HTMLElement>('.detail-bottom-stack');
+  if (bottomStack) {
+    const stackRect = bottomStack.getBoundingClientRect();
+    if (stackRect.height > 0 && stackRect.top >= containerRect.top && stackRect.top < visibleBottom) {
+      visibleBottom = stackRect.top;
+    }
+  }
+  return { container, top: container.scrollTop + latestRect.bottom - visibleBottom + 8 };
+}
+
 function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Task; refreshKey: number }) {
   const confirm = useConfirm();
   const toast = useToast();
@@ -147,7 +184,88 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
   const nextToken = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const pendingScroll = useRef<'bottom' | { height: number; top: number } | null>(null);
+  const autoScrollToBottom = useRef(false);
+  const autoScrollStopTimer = useRef<number | null>(null);
+  const scrollAnimation = useRef<{
+    container: HTMLElement;
+    frame: number;
+    startTop: number;
+    startTime: number;
+    target: number;
+  } | null>(null);
   const requestSeq = useRef(0);
+
+  const cancelScrollAnimation = useCallback(() => {
+    if (scrollAnimation.current) {
+      window.cancelAnimationFrame(scrollAnimation.current.frame);
+      scrollAnimation.current = null;
+    }
+  }, []);
+
+  const scrollToLatestMessage = useCallback((list: HTMLElement) => {
+    const target = latestMessageScrollTarget(list);
+    if (!target) return;
+    const { container, top } = target;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      cancelScrollAnimation();
+      setScrollTop(container, top);
+      return;
+    }
+
+    const active = scrollAnimation.current;
+    if (active && active.container === container) {
+      active.target = top;
+      return;
+    }
+
+    cancelScrollAnimation();
+    const startTop = container.scrollTop;
+    if (Math.abs(top - startTop) < 1) {
+      setScrollTop(container, top);
+      return;
+    }
+
+    const animation = {
+      container,
+      frame: 0,
+      startTop,
+      startTime: performance.now(),
+      target: top,
+    };
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - animation.startTime) / 200);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      container.scrollTop = animation.startTop + (animation.target - animation.startTop) * eased;
+      if (progress < 1) {
+        animation.frame = window.requestAnimationFrame(step);
+      } else {
+        container.scrollTop = animation.target;
+        scrollAnimation.current = null;
+      }
+    };
+    scrollAnimation.current = animation;
+    animation.frame = window.requestAnimationFrame(step);
+  }, [cancelScrollAnimation]);
+
+  const stopAutoScroll = useCallback(() => {
+    cancelScrollAnimation();
+    autoScrollToBottom.current = false;
+    if (autoScrollStopTimer.current !== null) {
+      window.clearTimeout(autoScrollStopTimer.current);
+      autoScrollStopTimer.current = null;
+    }
+  }, [cancelScrollAnimation]);
+
+  const armAutoScrollWindow = useCallback(() => {
+    if (!autoScrollToBottom.current) return;
+    if (autoScrollStopTimer.current !== null) {
+      window.clearTimeout(autoScrollStopTimer.current);
+    }
+    autoScrollStopTimer.current = window.setTimeout(() => {
+      autoScrollToBottom.current = false;
+      autoScrollStopTimer.current = null;
+    }, 2000);
+  }, []);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -157,6 +275,39 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
     }).catch(() => {});
     return () => { active = false; };
   }, [api, conversationId, task.task_id]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const scrollContainer = findScrollContainer(list) ?? list;
+    const handleInteraction = () => stopAutoScroll();
+    scrollContainer.addEventListener('wheel', handleInteraction, { passive: true });
+    scrollContainer.addEventListener('touchstart', handleInteraction, { passive: true });
+    scrollContainer.addEventListener('pointerdown', handleInteraction);
+    scrollContainer.addEventListener('keydown', handleInteraction);
+
+    const observer = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          if (!autoScrollToBottom.current || !list.querySelector('.conversation-row')) return;
+          scrollToLatestMessage(list);
+          armAutoScrollWindow();
+        })
+      : null;
+    observer?.observe(list);
+
+    return () => {
+      observer?.disconnect();
+      scrollContainer.removeEventListener('wheel', handleInteraction);
+      scrollContainer.removeEventListener('touchstart', handleInteraction);
+      scrollContainer.removeEventListener('pointerdown', handleInteraction);
+      scrollContainer.removeEventListener('keydown', handleInteraction);
+      if (autoScrollStopTimer.current !== null) {
+        window.clearTimeout(autoScrollStopTimer.current);
+        autoScrollStopTimer.current = null;
+      }
+      cancelScrollAnimation();
+    };
+  }, [armAutoScrollWindow, cancelScrollAnimation, scrollToLatestMessage, stopAutoScroll]);
 
   async function setLearning(ids: string[], choice: LearningChoice) {
     setLearningBusy(true);
@@ -195,9 +346,14 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
       if (!conversationId) return;
       const seq = ++requestSeq.current;
       if (mode === 'more') {
+        stopAutoScroll();
         const element = listRef.current;
-        pendingScroll.current = element ? { height: element.scrollHeight, top: element.scrollTop } : null;
+        const scrollContainer = findScrollContainer(element);
+        pendingScroll.current = element && scrollContainer
+          ? { height: element.scrollHeight, top: scrollContainer.scrollTop }
+          : null;
       } else {
+        autoScrollToBottom.current = true;
         pendingScroll.current = 'bottom';
       }
       setLoading(true);
@@ -219,13 +375,14 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
         nextToken.current = page.next_page_token;
       } catch (reason) {
         if (seq !== requestSeq.current) return;
+        stopAutoScroll();
         pendingScroll.current = null;
         setError(reason instanceof Error ? reason.message : '聊天记录读取失败');
       } finally {
         if (seq === requestSeq.current) setLoading(false);
       }
     },
-    [api, conversationId, task.task_id],
+    [api, conversationId, stopAutoScroll, task.task_id],
   );
 
   const lastMessageCount = useRef(messageCount);
@@ -248,16 +405,33 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
   }, [conversationId, load, messageCount, refreshKey]);
 
   useLayoutEffect(() => {
-    const element = listRef.current;
     const pending = pendingScroll.current;
-    if (!element || !pending) return;
-    if (pending === 'bottom') {
-      element.scrollTop = element.scrollHeight;
-    } else {
-      element.scrollTop = element.scrollHeight - pending.height + pending.top;
-    }
+    if (!listRef.current || !pending) return;
+
+    const applyPendingScroll = () => {
+      const element = listRef.current;
+      if (!element) return;
+      if (pending === 'bottom') {
+        scrollToLatestMessage(element);
+      } else {
+        const scrollContainer = findScrollContainer(element);
+        if (scrollContainer) {
+          setScrollTop(scrollContainer, pending.top + element.scrollHeight - pending.height);
+        }
+      }
+    };
+
+    applyPendingScroll();
     pendingScroll.current = null;
-  }, [messages]);
+    if (pending === 'bottom') {
+      armAutoScrollWindow();
+    } else {
+      autoScrollToBottom.current = false;
+    }
+    if (typeof window.requestAnimationFrame !== 'function') return;
+    const frame = window.requestAnimationFrame(applyPendingScroll);
+    return () => window.cancelAnimationFrame(frame);
+  }, [armAutoScrollWindow, messages, scrollToLatestMessage]);
 
   return (
     <div className="detail-block detail-message detail-conversation">
@@ -442,6 +616,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   const [noisePrompt, setNoisePrompt] = useState<{ conversationId: string; conversationName: string; taskCount: number } | null>(null);
   const [noising, setNoising] = useState(false);
   const [replyText, setReplyText] = useState('');
+  const [replyOpen, setReplyOpen] = useState(true);
   const [executePrompt, setExecutePrompt] = useState('');
   const [sandbox, setSandbox] = useState<'read_only' | 'workspace_write' | 'danger_full_access'>('workspace_write');
   const [dangerOpen, setDangerOpen] = useState(false);
@@ -521,6 +696,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     setReplyText(typeof draft === 'string' ? draft : '');
     setDraftMeta(null);
     setFeedbackVerdict(null);
+    setReplyOpen(true);
     setExecutePrompt(selected ? `${selected.objective}` : '');
   }, [selected?.task_id, selected?.metadata?.draft]);
 
@@ -579,6 +755,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
       const result = await api.reply(selected.task_id, replyText.trim());
       toast(result.autoVerified ? '已发送并回读，低风险任务已自动验收。' : '已发送并回读，任务进入待验收。');
       setReplyText('');
+      setReplyOpen(false);
       setThreadRefreshKey((value) => value + 1);
       onRefresh();
     } catch (error) {
@@ -848,18 +1025,6 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 />
               ) : null}
 
-              <div className={`risk-strip risk-${selected.risk_level}`}>
-                <ShieldCheck size={15} strokeWidth={1.8} />
-                <span>{RISK_LABEL[selected.risk_level]}</span>
-                <span className="risk-note">
-                  {selected.risk_level === 'l0' || selected.risk_level === 'l1'
-                    ? '可执行'
-                    : selected.risk_level === 'l2'
-                      ? '发送前确认'
-                      : '仅由你处理'}
-                </span>
-              </div>
-
               {(selected.deliverables?.length ?? 0) > 0 ||
               (selected.evidence?.length ?? 0) > 0 ||
               selected.state === 'awaiting_review' ||
@@ -923,85 +1088,6 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   <span>{String(selected.metadata.media_error)}</span>
                 </div>
               ) : null}
-              {replyContext(selected) && selected.state !== 'completed' && selected.state !== 'canceled' && selected.state !== 'failed' ? (
-                <div className="detail-block composer-block">
-                  <h3><Send size={15} strokeWidth={1.8} />代我回复</h3>
-                  <div className="composer-flow" aria-label="发送流程">
-                    <span><CheckCheck size={13} strokeWidth={1.8} />标记已读</span>
-                    <ArrowRight size={12} strokeWidth={1.8} />
-                    <span><Send size={13} strokeWidth={1.8} />以你身份发送</span>
-                    <ArrowRight size={12} strokeWidth={1.8} />
-                    <span><RefreshCw size={13} strokeWidth={1.8} />回读结果</span>
-                  </div>
-                  <textarea
-                    className="field-area"
-                    rows={4}
-                    value={replyText}
-                    placeholder="输入回复内容…"
-                    onChange={(event) => setReplyText(event.target.value)}
-                  />
-                  {draftStatus === 'generating' ? (
-                    <div className="draft-meta">
-                      <span className="badge neutral">AI 正在生成草稿…</span>
-                    </div>
-                  ) : null}
-                  {shownDraftMeta ? (
-                    <div className="draft-meta">
-                      <span className="badge blue">AI 草稿</span>
-                      <span>{shownDraftMeta.model}</span>
-                      <span>{shownDraftMeta.contextMessages} 条上下文</span>
-                      <span>{shownDraftMeta.styleSamples} 条语气样本</span>
-                      {shownDraftMeta.relationshipContext ? (
-                        <span>
-                          {shownDraftMeta.relationshipContext === 'global'
-                            ? '全局关系'
-                            : shownDraftMeta.relationshipContext.startsWith('group:')
-                              ? '群内关系'
-                              : shownDraftMeta.relationshipContext}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {draftStatus === 'failed' ? (
-                    <div className="draft-meta">
-                      <span className="badge blue">草稿生成失败</span>
-                      <span>{String(selected.metadata?.draft_error ?? '')}</span>
-                    </div>
-                  ) : null}
-                  <div className="detail-actions">
-                    <button className="button" type="button" disabled={drafting} onClick={generateDraft}>
-                      {drafting ? <LoaderCircle className="spin" size={14} strokeWidth={2} /> : <Sparkles size={14} strokeWidth={1.8} />}
-                      {drafting ? '生成中…' : shownDraftMeta ? '重新生成' : '生成草稿'}
-                    </button>
-                    <button className="button primary" type="button" disabled={busy || !replyText.trim()} onClick={sendReply}>
-                      <Send size={14} strokeWidth={1.8} />
-                      发送并回读
-                    </button>
-                  </div>
-                  {typeof selected.metadata?.sent_content === 'string' ? (
-                    <div className="feedback-row">
-                      <span>这条回复像我吗？</span>
-                      <div className="feedback-buttons">
-                        <button
-                          className={`button small${feedbackVerdict === 'like' ? ' primary' : ''}`}
-                          type="button"
-                          onClick={() => void sendFeedback('like')}
-                        >
-                          像
-                        </button>
-                        <button
-                          className={`button small${feedbackVerdict === 'not_like' ? ' primary' : ''}`}
-                          type="button"
-                          onClick={() => void sendFeedback('not_like')}
-                        >
-                          不像
-                        </button>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
               {selected.state === 'completed' && selected.metadata?.auto_verified === true ? (
                 <div className="detail-actions detail-reopen-actions">
                   <button
@@ -1063,7 +1149,112 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
               ) : null}
               </div>
 
-              <div className="detail-actions detail-footer-actions">
+              <div className="detail-bottom-stack">
+                {replyContext(selected) && selected.state !== 'completed' && selected.state !== 'canceled' && selected.state !== 'failed' ? (
+                  <section className={`reply-dock${replyOpen ? ' open' : ''}`} aria-label="代我回复">
+                    <button
+                      className="reply-dock-trigger"
+                      type="button"
+                      aria-expanded={replyOpen}
+                      aria-controls={`reply-dock-${selected.task_id}`}
+                      onClick={() => setReplyOpen((open) => !open)}
+                    >
+                      <Send size={13} strokeWidth={1.8} />
+                      <span className="reply-dock-title">代我回复</span>
+                      <span className="reply-dock-preview">
+                        {replyText.trim()
+                          ? replyText.trim()
+                          : draftStatus === 'generating'
+                            ? 'AI 正在生成草稿…'
+                            : draftStatus === 'failed'
+                              ? '草稿生成失败'
+                              : '尚未填写'}
+                      </span>
+                      <span className="reply-dock-toggle">
+                        {replyOpen ? '收起' : '展开'}
+                        <ChevronDown size={13} strokeWidth={1.8} />
+                      </span>
+                    </button>
+                    {replyOpen ? (
+                      <div className="reply-dock-body" id={`reply-dock-${selected.task_id}`}>
+                        <div className="composer-flow" aria-label="发送流程">
+                          <span><CheckCheck size={13} strokeWidth={1.8} />标记已读</span>
+                          <ArrowRight size={12} strokeWidth={1.8} />
+                          <span><Send size={13} strokeWidth={1.8} />以你身份发送</span>
+                          <ArrowRight size={12} strokeWidth={1.8} />
+                          <span><RefreshCw size={13} strokeWidth={1.8} />回读结果</span>
+                        </div>
+                        <textarea
+                          className="field-area reply-dock-input"
+                          rows={3}
+                          value={replyText}
+                          placeholder="输入回复内容…"
+                          onChange={(event) => setReplyText(event.target.value)}
+                        />
+                        {draftStatus === 'generating' ? (
+                          <div className="draft-meta">
+                            <span className="badge neutral">AI 正在生成草稿…</span>
+                          </div>
+                        ) : null}
+                        {shownDraftMeta ? (
+                          <div className="draft-meta">
+                            <span className="badge blue">AI 草稿</span>
+                            <span>{shownDraftMeta.model}</span>
+                            <span>{shownDraftMeta.contextMessages} 条上下文</span>
+                            <span>{shownDraftMeta.styleSamples} 条语气样本</span>
+                            {shownDraftMeta.relationshipContext ? (
+                              <span>
+                                {shownDraftMeta.relationshipContext === 'global'
+                                  ? '全局关系'
+                                  : shownDraftMeta.relationshipContext.startsWith('group:')
+                                    ? '群内关系'
+                                    : shownDraftMeta.relationshipContext}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {draftStatus === 'failed' ? (
+                          <div className="draft-meta">
+                            <span className="badge blue">草稿生成失败</span>
+                            <span>{String(selected.metadata?.draft_error ?? '')}</span>
+                          </div>
+                        ) : null}
+                        <div className="detail-actions">
+                          <button className="button" type="button" disabled={drafting} onClick={generateDraft}>
+                            {drafting ? <LoaderCircle className="spin" size={14} strokeWidth={2} /> : <Sparkles size={14} strokeWidth={1.8} />}
+                            {drafting ? '生成中…' : shownDraftMeta ? '重新生成' : '生成草稿'}
+                          </button>
+                          <button className="button primary" type="button" disabled={busy || !replyText.trim()} onClick={sendReply}>
+                            <Send size={14} strokeWidth={1.8} />
+                            发送并回读
+                          </button>
+                        </div>
+                        {typeof selected.metadata?.sent_content === 'string' ? (
+                          <div className="feedback-row">
+                            <span>这条回复像我吗？</span>
+                            <div className="feedback-buttons">
+                              <button
+                                className={`button small${feedbackVerdict === 'like' ? ' primary' : ''}`}
+                                type="button"
+                                onClick={() => void sendFeedback('like')}
+                              >
+                                像
+                              </button>
+                              <button
+                                className={`button small${feedbackVerdict === 'not_like' ? ' primary' : ''}`}
+                                type="button"
+                                onClick={() => void sendFeedback('not_like')}
+                              >
+                                不像
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </section>
+                ) : null}
+                <div className="detail-actions detail-footer-actions">
                 {selected.state === 'awaiting_owner' ? (
                   <>
                     <button className="button primary" type="button" disabled={busy} onClick={() => run('approve')}>
@@ -1117,6 +1308,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                     不再处理此对话
                   </button>
                 ) : null}
+                </div>
               </div>
             </>
           )}

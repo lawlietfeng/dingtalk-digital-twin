@@ -2992,61 +2992,6 @@ html[data-theme="dark"] .button.primary {
   border-radius: var(--radius-sm);
 }
 
-.risk-strip {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: 8px;
-  padding: 7px 9px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-soft);
-  color: var(--ink-soft);
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-}
-
-.risk-strip svg {
-  color: var(--muted);
-}
-
-.risk-strip.risk-l0,
-.risk-strip.risk-l1 {
-  background: var(--success-soft);
-  border-color: rgba(47, 125, 77, 0.16);
-}
-
-.risk-strip.risk-l0 svg,
-.risk-strip.risk-l1 svg {
-  color: var(--success);
-}
-
-.risk-strip.risk-l2 {
-  background: var(--warning-soft);
-  border-color: rgba(154, 103, 0, 0.18);
-}
-
-.risk-strip.risk-l2 svg {
-  color: var(--warning);
-}
-
-.risk-strip.risk-l3,
-.risk-strip.risk-l4 {
-  background: var(--danger-soft);
-  border-color: rgba(180, 35, 24, 0.18);
-}
-
-.risk-strip.risk-l3 svg,
-.risk-strip.risk-l4 svg {
-  color: var(--danger);
-}
-
-.risk-note {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 9.5px;
-}
-
 .composer-flow {
   display: flex;
   flex-wrap: wrap;
@@ -3069,6 +3014,86 @@ html[data-theme="dark"] .button.primary {
 
 .composer-flow > svg {
   opacity: 0.55;
+}
+
+.detail-bottom-stack {
+  flex: 0 0 auto;
+}
+
+.reply-dock-trigger {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.reply-dock-trigger:hover {
+  color: var(--ink);
+}
+
+.reply-dock-trigger > svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.reply-dock-title {
+  flex: 0 0 auto;
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.reply-dock-preview {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-dock-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  color: var(--accent-strong);
+}
+
+.reply-dock-toggle svg {
+  transition: transform 160ms var(--app-ease);
+}
+
+.reply-dock.open .reply-dock-toggle svg {
+  transform: rotate(180deg);
+}
+
+.reply-dock-input {
+  margin-top: 0;
+}
+
+.reply-dock-body .composer-flow {
+  margin-top: 0;
+}
+
+.reply-dock-body .detail-actions {
+  margin-top: 8px;
+}
+
+.detail-footer-actions:empty {
+  display: none;
+}
+
+.detail-bottom-stack:has(.detail-footer-actions:empty):not(:has(.reply-dock)) {
+  display: none;
 }
 
 /* 任务详情：对话记录 */
@@ -3106,13 +3131,10 @@ html[data-theme="dark"] .button.primary {
 
 .conversation-list {
   display: flex;
-  max-height: 340px;
   flex-direction: column;
   gap: 8px;
   margin-top: 8px;
   padding-right: 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .conversation-row {
@@ -4152,7 +4174,7 @@ html[data-theme="dark"] .button.primary {
 
 
 /* 桌面任务工作区：页面不整体滚动，队列和详情各自滚动 */
-@media (min-width: 1121px) {
+@media (min-width: 981px) {
   .main.page-tasks {
     display: flex;
     flex-direction: column;
@@ -4215,20 +4237,91 @@ html[data-theme="dark"] .button.primary {
 }
 
 
-@media (min-width: 1121px) {
-  .main.page-tasks .detail-footer-actions {
-    position: relative;
-    z-index: 3;
-    flex: 0 0 auto;
+@media (min-width: 981px) {
+  .main.page-tasks .detail-bottom-stack {
     margin: 10px -18px -18px;
-    padding: 9px 18px calc(9px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
     background: var(--surface-card);
     box-shadow: 0 -8px 18px rgba(18, 27, 40, 0.04);
   }
 
-  .main.page-tasks .detail-footer-actions:empty {
-    display: none;
+  .main.page-tasks .reply-dock-trigger {
+    padding: 8px 18px;
+  }
+
+  .main.page-tasks .reply-dock-body {
+    padding: 0 18px 10px;
+  }
+
+  .main.page-tasks .detail-footer-actions {
+    position: relative;
+    z-index: 1;
+    flex: 0 0 auto;
+    margin: 0;
+    padding: 9px 18px calc(9px + env(safe-area-inset-bottom));
+    border-top: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .main.page-tasks .reply-dock + .detail-footer-actions:not(:empty) {
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 980px) {
+  .main.page-tasks .page-body {
+    overflow-y: auto;
+    scroll-padding-bottom: 7rem;
+  }
+
+  .main.page-tasks .task-layout {
+    flex: 0 0 auto;
+    min-height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 10px 12px 18px;
+  }
+
+  .main.page-tasks .task-detail {
+    position: static;
+    height: auto;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .main.page-tasks .task-queue {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .main.page-tasks .detail-bottom-stack {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    margin-top: 12px;
+    border-top: 1px solid var(--line);
+    background: var(--surface-card);
+    box-shadow: 0 -8px 18px rgba(18, 27, 40, 0.04);
+  }
+
+  .main.page-tasks .reply-dock-trigger {
+    padding: 8px 0;
+  }
+
+  .main.page-tasks .reply-dock-body {
+    padding: 0 0 10px;
+  }
+
+  .main.page-tasks .detail-footer-actions {
+    padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+    border-top: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .main.page-tasks .reply-dock + .detail-footer-actions:not(:empty) {
+    border-top: 1px solid var(--line);
   }
 }
 
@@ -4350,7 +4443,6 @@ body {
   font-size: var(--text-md);
 }
 
-.risk-strip,
 .composer-flow {
   font-size: var(--text-xs);
 }
@@ -4438,12 +4530,6 @@ body {
     grid-row: 3;
   }
 
-  .main.page-tasks .risk-strip {
-    grid-column: 2;
-    grid-row: 3;
-    align-self: start;
-  }
-
   .main.page-tasks .detail-message {
     grid-column: 1;
     grid-row: 4;
@@ -4452,11 +4538,6 @@ body {
   .main.page-tasks .detail-evidence {
     grid-column: 2;
     grid-row: 4;
-  }
-
-  .main.page-tasks .composer-block {
-    grid-column: 1;
-    grid-row: 5;
   }
 
   .main.page-tasks .detail-attachment {
@@ -4481,7 +4562,6 @@ body {
 
   .detail-objective,
   .detail-message,
-  .composer-block,
   .detail-agent-block {
     min-width: 0;
   }
@@ -4526,16 +4606,6 @@ body {
   .main.page-tasks .detail-message {
     grid-column: 1;
     grid-row: 3;
-  }
-
-  .main.page-tasks .risk-strip {
-    grid-column: 2;
-    grid-row: 3;
-  }
-
-  .main.page-tasks .composer-block {
-    grid-column: 1;
-    grid-row: 4;
   }
 
   .main.page-tasks .detail-evidence {
@@ -4950,12 +5020,12 @@ body:has(.task-layout.resizing) {
   user-select: none;
 }
 
-@media (min-width: 1121px) {
+@media (min-width: 981px) {
   .main.page-tasks .task-layout {
     display: grid;
     flex: 1;
     min-height: 0;
-    grid-template-columns: var(--task-sidebar-width, 300px) 6px minmax(0, 1fr);
+    grid-template-columns: clamp(286px, 18vw, 380px) minmax(0, 1fr);
     gap: 0;
     padding: 10px 14px 14px;
     align-items: stretch;
@@ -4980,6 +5050,12 @@ body:has(.task-layout.resizing) {
 
   .main.page-tasks .queue-filters {
     margin-top: 1px;
+  }
+}
+
+@media (min-width: 1121px) {
+  .main.page-tasks .task-layout {
+    grid-template-columns: var(--task-sidebar-width, 300px) 6px minmax(0, 1fr);
   }
 }
 
@@ -5219,8 +5295,11 @@ body:has(.memory-workbench.resizing) {
 
 @media (max-width: 1100px) {
   .memory-workbench {
+    height: 100%;
     grid-template-columns: 1fr;
     gap: 10px;
+    align-content: start;
+    overflow-y: auto;
   }
 
   .memory-side-list,
@@ -5235,6 +5314,21 @@ body:has(.memory-workbench.resizing) {
 
   .memory-rail {
     min-height: auto;
+    overflow: visible;
+  }
+
+  .memory-rail.open {
+    height: auto;
+  }
+
+  .memory-rail.open .rail-open {
+    flex: 0 0 auto;
+  }
+
+  .memory-rail.open .rail-scroll {
+    min-height: auto;
+    flex: 0 0 auto;
+    overflow: visible;
   }
 }
 /* 账号菜单必须浮在工作区内容之上 */

@@ -126,7 +126,7 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
                       {typeof task.metadata?.sender === 'string' && task.metadata.sender.trim()
                         ? task.metadata.sender
                         : task.requester_id}{' '}
-                      · {TASK_STATE_LABEL[task.state]} · {RISK_LABEL[task.risk_level]}
+                      · {RISK_LABEL[task.risk_level]}
                     </span>
                   </span>
                   <span className={`badge ${taskBadge(task)}`}>{TASK_STATE_LABEL[task.state]}</span>

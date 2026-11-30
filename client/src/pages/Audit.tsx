@@ -257,17 +257,16 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>时间</th><th>任务</th><th>状态</th><th>风险</th><th>结果</th></tr>
+                <tr><th>时间</th><th>任务</th><th>风险</th><th>状态</th></tr>
               </thead>
               <tbody>
                 {data.tasks.length === 0 ? (
-                  <tr><td colSpan={5}>暂无任务记录。</td></tr>
+                  <tr><td colSpan={4}>暂无任务记录。</td></tr>
                 ) : (
                   data.tasks.slice(0, 8).map((task) => (
                     <tr key={task.task_id}>
                       <td>{new Date(task.updated_at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</td>
                       <td className="strong">{task.title}</td>
-                      <td>{TASK_STATE_LABEL[task.state]}</td>
                       <td>{task.risk_level.toUpperCase()}</td>
                       <td><span className={`badge ${task.state === 'completed' ? 'sage' : task.state === 'failed' ? 'blue' : 'neutral'}`}>{TASK_STATE_LABEL[task.state]}</span></td>
                     </tr>

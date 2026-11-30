@@ -2699,6 +2699,9 @@ fn extract_chat_images(message: &Value) -> Vec<ChatImageJob> {
         return Vec::new();
     }
     let text = message.get("text").and_then(Value::as_str).unwrap_or("");
+    let markdown_images = markdown_images(text);
+    let raw_image_urls = raw_image_urls(text);
+    let has_body_images = !markdown_images.is_empty() || !raw_image_urls.is_empty();
     let mut jobs = Vec::new();
     let mut seen = HashSet::new();
     let mut push = |resource_id: String, alt: String| {
@@ -2725,13 +2728,16 @@ fn extract_chat_images(message: &Value) -> Vec<ChatImageJob> {
             remote_url,
         });
     };
-    for (_, _, alt, resource_id) in markdown_images(text) {
+    for (_, _, alt, resource_id) in markdown_images {
         push(resource_id, alt);
     }
-    for url in raw_image_urls(text) {
+    for url in raw_image_urls {
         push(url, "图片".to_string());
     }
-    if let Some(references) = message.get("resourceRefs").and_then(Value::as_array) {
+    // 正文是用户实际看到的图片顺序；resourceRefs 仅在没有正文图片时兜底。
+    if !has_body_images
+        && let Some(references) = message.get("resourceRefs").and_then(Value::as_array)
+    {
         for reference in references {
             let Some(resource_id) = reference.get("resourceId").and_then(Value::as_str) else {
                 continue;
@@ -11544,13 +11550,41 @@ mod tests {
     }
 
     #[test]
-    fn chat_image_extraction_deduplicates_resource_refs() {
+    fn text_images_override_resource_refs() {
         let message = json!({
             "messageId": "m1",
             "text": "![图片](https://example.com/a.png?x=1)",
             "resourceRefs": [
                 {"resourceId": "https://example.com/a.png?y=2"},
                 {"resourceId": "media-id-1"}
+            ]
+        });
+        let jobs = extract_chat_images(&message);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].resource_id, "https://example.com/a.png?x=1");
+
+        let repeated = json!({
+            "messageId": "m2",
+            "text": "![图片一](media-id-1)![图片二](media-id-2)",
+            "resourceRefs": [
+                {"resourceId": "media-id-1"},
+                {"resourceId": "media-id-3"}
+            ]
+        });
+        let jobs = extract_chat_images(&repeated);
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].resource_id, "media-id-1");
+        assert_eq!(jobs[1].resource_id, "media-id-2");
+    }
+
+    #[test]
+    fn chat_image_extraction_uses_resource_refs_as_fallback() {
+        let message = json!({
+            "messageId": "m1",
+            "resourceRefs": [
+                {"resourceId": "https://example.com/a.png?x=1"},
+                {"resourceId": "https://example.com/a.png?y=2"},
+                {"resourceId": "media-id-1", "contentType": "image"}
             ]
         });
         let jobs = extract_chat_images(&message);

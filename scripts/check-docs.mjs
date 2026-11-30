@@ -156,8 +156,8 @@ for (const route of parseRoutes()) {
 }
 
 for (const [path, expected] of [
-  ['docs/README.md', ['109 项', '87 项', '51 项', '75.43%']],
-  ['docs/HANDOFF.md', ['109 项', '87 项', '51 项']],
+  ['docs/README.md', ['110 项', '88 项', '51 项', '75.43%']],
+  ['docs/HANDOFF.md', ['110 项', '88 项', '51 项']],
 ]) {
   const content = read(path);
   for (const value of expected) {

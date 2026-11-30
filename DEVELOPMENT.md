@@ -22,7 +22,7 @@
 - 人设、会话画像、人设自动生成
 - 会话关系图初始化、群成员共同群关系和双向关系状态
 - 关系图三种视角和“我对他 / 他对我”关系卡
-- 图片等媒体异步下载和本地预览
+- 图片等媒体异步下载和本地预览；消息正文图片优先，`resourceRefs` 仅兜底
 - 文档读取 / 新建 / 更新
 - 钉盘列表 / 上传 / 下载
 - AI 表格 Base 列表和记录增 / 改 / 删
@@ -85,10 +85,17 @@ cd client
 npm run dev:hot
 ```
 
+macOS 如未同意 Xcode 许可协议，使用当前可用的命令行工具启动：
+
+```sh
+DEVELOPER_DIR=/Library/Developer/CommandLineTools npm --prefix client run dev:hot
+```
+
 - 前端：Vite HMR，保存即更新。
 - Tauri 壳层：修改 `client/src-tauri` 后由 Tauri 自动重启。
 - 后端：修改 `crates/` 后脚本自动重建 `twin-service` 并重启开发窗口。
 - 数据：使用真实本地数据目录；启动前会关闭占用 `38080` 的旧客户端。
+- 验收：热更新完成后确认只有一个开发实例，并将开发窗口置于前台供主人直接检查。
 - 发布：只在需要交付时执行 `npm run desktop:release`，日常开发不构建安装包。
 
 ## 运行服务（Windows 示例）
@@ -138,7 +145,7 @@ npm run build
 npm run lint
 ```
 
-`npm run test:coverage` 可生成前端覆盖率报告。当前基线为 Rust 109 项、前端 51 项。
+`npm run test:coverage` 可生成前端覆盖率报告。当前基线为 Rust 110 项、前端 51 项。
 
 v0.2 自动验证：
 

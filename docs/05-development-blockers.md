@@ -26,7 +26,8 @@
 - 密码短语加密备份、永久保留、错误密码拒绝
 - 完全访问 30 分钟限时授权、自动到期、手动撤销
 - Tauri CSP 已收紧；安装令牌在 Windows 使用 DPAPI、macOS 使用 `0600` 文件权限；威胁模型基础版
-- Rust 109 个测试通过（`twin-service` 87 个）；前端 Vitest 51 个测试通过；`cargo clippy --workspace --all-targets -- -D warnings`、前端构建和 lint 通过
+- 对话记录图片按“正文优先、`resourceRefs` 兜底”提取，同一图片不再重复显示；主人已验收（2026-11-30）
+- Rust 110 个测试通过（`twin-service` 88 个）；前端 Vitest 51 个测试通过；`cargo clippy --workspace --all-targets -- -D warnings`、前端构建和 lint 通过
 - 未签名 Windows NSIS 和 macOS DMG 可构建；Windows 安装包已生成 manifest
 
 ## 2. 当前待办

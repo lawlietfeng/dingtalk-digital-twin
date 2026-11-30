@@ -51,7 +51,7 @@ Agent：Codex 0.171.0-alpha.13.2
 DWS：Windows v1.0.70；macOS 本机 npm v1.0.66
 存储：JSON 文件 + Grafeo 内存图 + 本地媒体 / 工作区
 桌面端：Tauri sidecar 启动 twin-service
-测试：Rust 109 项；前端 Vitest 51 项
+测试：Rust 110 项；前端 Vitest 51 项
 ```
 
 ## 当前实现边界

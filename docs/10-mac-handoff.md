@@ -1,5 +1,9 @@
 # macOS 构建和试用
 
+状态：当前事实
+最后核对：2026-11-30
+适用版本：`v0.1.1` 开发者预览版
+
 ## 安装试用
 
 1. 打开当前 Mac 架构对应的 `.dmg`，将 Lawliet Digital Twin 拖到「应用程序」。
@@ -8,6 +12,8 @@
 4. 让另一个账号发一条钉钉私聊。在「任务」查看草稿，按需修改，再点「发送并回读」。
 
 Mac 与 Windows 各自保留本地数据和登录状态。Mac 数据位于 `~/Library/Application Support/com.lawliet.digitaltwin/`。从「工具 → 运行环境」可以更新客户端、npm 或 Homebrew 安装的 DWS。客户端安装的 DWS 有备份时可回滚。其他安装方式请用原工具完成更新。
+
+本机当前 DWS 为 npm 安装的 `1.0.66`，检测到 `1.0.70` 可升级。升级后恢复监听和 Homebrew 路径仍需实机验证。
 
 关闭主窗口后，分身继续在后台监听。点击 Dock 图标或菜单栏图标恢复窗口，按 `⌘Q` 退出应用并停止监听。用 `⌘1` 至 `⌘6` 切换页面，`⌘K` 打开命令面板。
 
@@ -60,9 +66,22 @@ cargo run -p twin-service -- \
 ## 本地检查
 
 ```sh
-cargo test --locked --workspace
+DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo fmt --all -- --check
+DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo clippy --locked --workspace --all-targets -- -D warnings
+DEVELOPER_DIR=/Library/Developer/CommandLineTools cargo test --locked --workspace
+npm --prefix client run test
 npm --prefix client run build
 npm --prefix client run lint
+node scripts/check-docs.mjs
 ```
 
-`scripts/` 下的 PowerShell 发布与验证入口用于 Windows。
+`scripts/` 下的 PowerShell 发布与验证入口用于 Windows。macOS 使用上面的 `desktop:release`，文档检查使用 `node scripts/check-docs.mjs`。
+
+## 当前安装包
+
+- Apple 芯片：`client/src-tauri/target/release/bundle/dmg/Lawliet Digital Twin_0.1.1_aarch64.dmg`
+- Intel：`client/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/Lawliet Digital Twin_0.1.1_x64.dmg`
+- Apple 芯片 SHA256：`fa03b1bb467b8b81ac7a917fa2a672635029fe72f7ed20f3643f547b4c03bf16`
+- Intel SHA256：`22a1f3c0ae584853b612d6573164070d520ed5b9c44f0696c35c6eaf1599b947`
+
+两种 DMG 均未签名；Intel 构建尚未在 Intel 实机验收。

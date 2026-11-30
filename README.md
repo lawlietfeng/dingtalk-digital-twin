@@ -1,5 +1,8 @@
 # 钉钉数字分身（Lawliet Digital Twin）
 
+状态：当前事实
+最后核对：2026-11-30
+
 在钉钉授权范围内，以主人的身份读取信息、处理沟通和执行操作。对外始终是本人；关键决策由主人确认。
 
 - 平台顺序：钉钉优先，飞书后置
@@ -49,12 +52,14 @@
 
 ## 当前未完成
 
-- 主人 / Agent 令牌拆分、统一回读和幂等补全
-- 记忆 Q1-Q10 业务数据校准
-- 换机备份外部验证
+- 写工具统一回读和幂等
+- 记忆 Q1-Q10 真实业务数据校准
+- Prompt injection 固定红队集
+- `twin-service/main.rs` 模块拆分
 - 主题 JSON、代码签名、自动更新
+- macOS DWS 升级恢复与 Homebrew 路径验证
 
-详见 [当前状态与阻塞项](docs/05-development-blockers.md)。
+详见 [当前状态与阻塞项](docs/05-development-blockers.md)、[任务看板](docs/07-task-board.md) 和 [文档索引](docs/README.md)。
 
 ## 本地运行
 
@@ -64,7 +69,7 @@ macOS 的安装、试用和构建步骤见 [macOS 构建和试用](docs/10-mac-h
 
 安装并打开 `Lawliet Digital Twin` 后，客户端会自动：
 
-1. 在 `%LOCALAPPDATA%\com.lawliet.digitaltwin` 生成随机安装令牌
+1. 在平台数据目录生成随机安装令牌：Windows 为 `%LOCALAPPDATA%\com.lawliet.digitaltwin`，macOS 为 `~/Library/Application Support/com.lawliet.digitaltwin`
 2. 启动内置的 twin-service
 3. 自动连接并进入状态首页
 4. 退出应用时停止服务；macOS 关闭窗口后继续后台监听
@@ -95,8 +100,8 @@ cargo run -p twin-service -- `
   --bind 127.0.0.1:38080 `
   --token dev-token `
   --data-dir data `
-  --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
-  --workspace-root "D:\lawliet\dingtalk-digital-twin\work\workspaces" `
+  --dws-bin "$env:APPDATA\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
+  --workspace-root "$PWD\work\workspaces" `
   --listen-im `
   --auto-propose-messages
 ```
@@ -105,8 +110,8 @@ cargo run -p twin-service -- `
 
 ```powershell
 cargo test --workspace
-cd client
-npm run test
+npm --prefix client run test
+node scripts/check-docs.mjs
 ```
 
 真实钉钉、DWS、模型和桌面交互验收由主人执行。
@@ -127,7 +132,8 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
 
 脚本会运行检查、验证、构建 release 安装包，并生成 `release/v0.1.1/manifest.json` 和 SHA256。任意一步失败会直接中止；安装包不是本次构建产物也会报错。当前仍未签名。
 
-- 最新 SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071`
+- Windows NSIS 最新 SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071`
+- macOS DMG 路径和 SHA256 见 [macOS 构建和试用](docs/10-mac-handoff.md)
 - 构建时间：2026-11-26 23:52
 
 ### 打包
@@ -137,10 +143,12 @@ cd client
 npm run desktop:release
 ```
 
-输出：
+Windows 输出：
 
 - `client\src-tauri\target\release\Lawliet.exe`
 - `client\src-tauri\target\release\bundle\nsis\Lawliet Digital Twin_0.1.1_x64-setup.exe`
+
+macOS 输出见 [macOS 构建和试用](docs/10-mac-handoff.md)。
 
 release 版不会出现额外的 `app.exe` 控制台窗口。
 
@@ -157,6 +165,8 @@ release 版不会出现额外的 `app.exe` 控制台窗口。
 
 ## 文档
 
+- [文档索引与当前事实](docs/README.md)
+- [当前交接](docs/HANDOFF.md)
 - [架构索引](docs/architecture/README.md)
 - [本地 API 契约](docs/contracts/01-local-api.md)
 - [前端界面约束](docs/contracts/08-frontend-ui-constraints.md)

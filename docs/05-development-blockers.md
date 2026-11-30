@@ -1,10 +1,11 @@
 # 当前状态与阻塞项
 
-更新时间：2026-11-30
+状态：当前事实
+最后核对：2026-11-30
 当前版本：v0.1.1（开发者预览版，自用主链路已验收）
 任务拆分：见 `docs/07-task-board.md`
 
-结论：P0 自用功能没有外部硬阻塞；剩余内部工作是模块拆分、Agent 进程隔离、统一回读和红队。公开发布只被代码签名证书和更新通道阻塞。
+结论：P0 自用功能没有外部硬阻塞；剩余内部工作以 `main.rs` 模块拆分、统一回读 / 幂等、Q1-Q10 校准和 Prompt injection 红队为主。Agent 系统账户隔离按主人决定不做。公开发布只被代码签名证书和更新通道阻塞。
 
 ## 1. 已验证
 
@@ -32,19 +33,24 @@
 
 | 优先级 | 项目 | 现状 | 阻塞判定 |
 |---|---|---|---|
-| P0 | `main.rs` 模块拆分 | 约 12018 行；新功能已在独立模块 | 无外部阻塞 |
-| P0 | Agent 进程隔离 | 环境清理、PATH shim、命令检测、进程树终止和派发拦截已完成；主人选择不创建系统账户 | 基础版完成；系统账户隔离不做，接受残余风险 |
-| P0 | Agent 令牌有效期与工具范围绑定 | 任务、工具范围、65 分钟有效期和撤销已完成 | 已完成 |
-| P1 | 写工具统一回读和幂等 | 消息发送已回读；其他写工具未统一 | 无外部阻塞 |
-| P1 | Q1-Q10 真实数据校准 | 查询入口全部可用；业务结果未逐条核对 | 需要真实数据 |
-| P1 | Prompt injection 红队 | 没有固定样例集 | 无外部阻塞 |
-| P1 | 日程 / 待办真实写入 | 接口已就绪 | 主人决定暂缓，不作为当前阻塞 |
-| P1 | 多企业双账号验收 | 基础版已完成 | 主人已验收 |
-| P2 | 主题工作室 | 只有固定浅色 / 深色 | 无外部阻塞 |
+| P0 | T-01 `main.rs` 模块拆分 | 约 1.2 万行；新功能已在独立模块 | 无外部阻塞 |
+| P1 | T-04 写工具统一回读和幂等 | 消息发送已回读；其他写工具未统一 | 无外部阻塞 |
+| P1 | T-05 Q1-Q10 真实数据校准 | 查询入口全部可用；业务结果未逐条核对 | 需要真实数据 |
+| P1 | T-06 Prompt injection 红队 | 没有固定样例集 | 无外部阻塞 |
+| P2 | T-07 客户端体验补齐 | Agent 时间线、任务证据、错误态仍可细化 | 无外部阻塞 |
+| P2 | T-08 主题工作室 | 只有固定浅色 / 深色 | 无外部阻塞 |
 | P2 | 代码签名 | 本机没有代码签名证书 | 硬阻塞，仅影响正式公开发布 |
 | P2 | 自动更新与回滚 | 没有发布通道和更新签名配置 | 可后置 |
-| P2 | 换机恢复加密备份 | 恢复接口已实现 | 主人已验收 |
-| P2 | 飞书接入、钉钉审批 | 按既定决策后置 | 产品范围阻塞 |
+
+已接受或暂缓：
+
+| 项目 | 状态 |
+|---|---|
+| Agent 系统账户隔离 | 不做，接受残余风险；环境清理、PATH shim、命令检测和派发拦截已完成 |
+| 日程 / 待办真实写入 | 主人决定暂缓 |
+| 多企业双账号验收 | 主人已验收 |
+| 换机恢复加密备份 | 主人已验收 |
+| 飞书接入、钉钉审批 | 产品范围后置 |
 
 ## 3. 外部阻塞
 
@@ -73,30 +79,21 @@
 - 删除前展示影响范围，避免误删
 - 设置页显示分类占用和总占用
 
-## 5. 文档对齐
+## 5. 文档入口
 
-本轮已对齐：
-
-- `README.md`
-- `DEVELOPMENT.md`
-- `docs/01-project-structure.md`
-- `docs/03-scope-and-decisions.md`
-- `docs/04-core-memory-queries.md`
-- `docs/05-development-blockers.md`
-- `docs/06-implementation-plan.md`
-- `docs/07-task-board.md`
-- `docs/HANDOFF.md`
-- `docs/architecture/README.md`
-- `docs/architecture/00-system-overview.md`
-- `docs/contracts/01-local-api.md`
-- `docs/contracts/03-tool-gateway.md`
-- `docs/security/threat-model.md`
-- `docs/security/agent-isolation-options.md`
+- 文档状态、事实来源和地图：`docs/README.md`
+- 最新交接：`docs/HANDOFF.md`
+- 历史交接：`docs/archive/2026-11-30-handoff-full.md`
+- 文档检查：`node scripts/check-docs.mjs`
 
 ## 6. 验证入口
 
 ```powershell
+# Windows 专用
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\verify-v02.ps1
+
+# 跨平台
+node scripts/check-docs.mjs
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

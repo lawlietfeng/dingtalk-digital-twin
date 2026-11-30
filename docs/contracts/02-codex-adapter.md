@@ -1,6 +1,9 @@
 # Codex Adapter 契约 v1
 
-> 状态：目标契约。当前已实现检测、非交互执行、JSONL 流式事件、取消、超时、diff 和测试证据；DWS 环境清理、PATH 拦截和命令审计已完成；系统账户级隔离待补。
+状态：当前事实 + 目标差异
+最后核对：2026-11-30
+
+当前已实现检测、非交互执行、JSONL 流式事件、取消、超时、diff 和测试证据；DWS 环境清理、PATH 拦截、命令检测和审计已完成。系统账户级隔离按主人决定不做，接受同用户运行风险。
 
 ## 1. 定位
 
@@ -20,10 +23,10 @@ Codex 是 v0.1 唯一正式认证的任务执行 Agent。
 codex --version
 ~~~
 
-最低版本由服务端配置固定，v0.1 记录：
+当前安装和验证版本：
 
 ~~~text
-codex-cli 0.171.0-alpha.13
+codex-cli 0.171.0-alpha.13.2
 ~~~
 
 检测结果：
@@ -33,7 +36,7 @@ codex-cli 0.171.0-alpha.13
   "id": "codex",
   "displayName": "Codex",
   "installed": true,
-  "version": "0.171.0-alpha.13",
+  "version": "0.171.0-alpha.13.2",
   "capabilities": ["text", "tools", "shell", "file", "jsonl", "resume", "structured_output"]
 }
 ~~~
@@ -120,17 +123,22 @@ Codex stdout 是 JSONL。适配器需要标准化以下事件：
 | error | agent.error |
 | process exit | agent.process.exited |
 
-标准事件示例：
+当前服务端事件使用 `snake_case`。示例：
 
 ~~~json
 {
   "type": "agent.item.completed",
-  "taskId": "T-20261125-001",
-  "itemType": "agent_message",
-  "text": "实现完成",
-  "occurredAt": "2026-11-25T21:30:00+08:00"
+  "event_id": "uuid",
+  "occurred_at": "2026-11-30T08:00:00Z",
+  "data": {
+    "task_id": "T-20261125-001",
+    "item_type": "agent_message",
+    "text": "实现完成"
+  }
 }
 ~~~
+
+早期文档中的 `taskId`、`occurredAt` 是目标格式，不是当前 wire format。
 
 turns 完成后必须保存：
 
@@ -180,7 +188,11 @@ AGENT_CAPABILITY_MISMATCH
 -> 生成待主人接管状态
 ~~~
 
-Windows 上必须使用 Job Object 或等价机制确保子进程树一起终止。
+跨平台要求：
+
+- Windows：使用 Job Object 或等价机制终止进程树。
+- macOS / Linux：使用独立进程组并终止整个进程组。
+- 取消和超时都必须保留工作区现场。
 
 ## 8. 结构化交付
 

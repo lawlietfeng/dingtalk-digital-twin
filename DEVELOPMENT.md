@@ -1,10 +1,11 @@
 # 开发说明
 
-更新时间：2026-11-26
+状态：当前事实
+最后核对：2026-11-30
 
 ## 当前状态
 
-当前版本：`v0.1.1` 开发者预览版，自用主链路已验收。任务拆分见 `docs/07-task-board.md`。
+当前版本：`v0.1.1` 开发者预览版，自用主链路已验收。当前状态源见 `docs/05-development-blockers.md`，任务拆分见 `docs/07-task-board.md`，文档入口见 `docs/README.md`。
 
 已完成：
 
@@ -40,25 +41,24 @@
 - Agent 只读工具网关：任务级令牌、9 个只读工具、写工具拒绝
 - Tauri 桌面端 sidecar 启动、Windows NSIS 安装包和 macOS DMG
 
-当前限制：
+当前限制与已接受风险：
 
 - DWS 授权失败时没有完整的恢复引导
-- Agent 令牌绑定任务、工具范围和 65 分钟有效期，任务结束立即撤销
-- Agent 直接调用 DWS CLI 已被环境清理、PATH shim 和命令检测拦截；DWS CLI 任务在派发前被拒绝
 - 系统账户隔离按主人决定不做，接受 Agent 同用户运行的残余风险
 - 写工具统一回读和幂等仍待补
 - 日程、待办真实写入暂缓（主人决定，不作为当前阻塞）
-- 加密备份已实现；换机恢复已由主人验收
-- `twin-service/main.rs` 约 12018 行，模块拆分待做
+- `twin-service/main.rs` 约 1.2 万行，模块拆分待做
 - 主题 JSON、代码签名、自动更新尚未实现
+- macOS DWS 升级恢复和 Homebrew 路径尚未实机验证
+- 前端 lint 仍有既有 React effect 警告
 
 ## 环境
 
-- Rust stable / MSVC
-- Visual Studio Build Tools
+- Rust stable；Windows 使用 MSVC，macOS 使用 Xcode 或 Command Line Tools
+- Windows：Visual Studio Build Tools
 - Node.js
 - DWS CLI：Windows 验证环境 `v1.0.70`；macOS 本机 npm 安装 `v1.0.66`，待升级
-- Codex CLI `0.171.0-alpha.13`
+- Codex CLI `0.171.0-alpha.13.2`
 
 检查：
 
@@ -91,7 +91,7 @@ npm run dev:hot
 - 数据：使用真实本地数据目录；启动前会关闭占用 `38080` 的旧客户端。
 - 发布：只在需要交付时执行 `npm run desktop:release`，日常开发不构建安装包。
 
-## 运行服务
+## 运行服务（Windows 示例）
 
 ```powershell
 $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
@@ -100,8 +100,8 @@ cargo run -p twin-service -- `
   --bind 127.0.0.1:38080 `
   --token dev-token `
   --data-dir data `
-  --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
-  --workspace-root "D:\lawliet\dingtalk-digital-twin\work\workspaces" `
+  --dws-bin "$env:APPDATA\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe" `
+  --workspace-root "$PWD\work\workspaces" `
   --listen-im `
   --auto-propose-messages
 ```
@@ -126,6 +126,7 @@ $env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+node scripts/check-docs.mjs
 ```
 
 客户端：
@@ -137,7 +138,7 @@ npm run build
 npm run lint
 ```
 
-`npm run test:coverage` 可生成前端覆盖率报告。
+`npm run test:coverage` 可生成前端覆盖率报告。当前基线为 Rust 109 项、前端 51 项。
 
 v0.2 自动验证：
 
@@ -145,7 +146,7 @@ v0.2 自动验证：
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\verify-v02.ps1
 ```
 
-脚本会启动临时服务并验证 45 项：多企业 profile、DWS 版本、Agent 网关令牌校验、日历/待办读取、审批、审计、证据门禁、记忆查询、冲突、完全访问和加密备份。
+脚本会启动临时服务并验证 48 个断言：多企业 profile、DWS 版本、Agent 网关令牌校验、日历/待办读取、审批、审计、证据门禁、记忆查询、冲突、完全访问和加密备份。
 
 未签名 release：
 
@@ -155,7 +156,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
 
 会运行检查、v0.2 自动验证、构建 release 安装包，并生成 `release/v0.1.1/manifest.json`。任一步失败会中止，安装包不是本次构建产物也会报错。
 
-最新 SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071`。
+Windows NSIS SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071`。macOS DMG 的路径和 SHA 见 `docs/10-mac-handoff.md`。
 
 桌面安装包：
 
@@ -164,17 +165,20 @@ cd client
 npm run desktop:release
 ```
 
-输出：
+Windows 输出：
 
 - `client\src-tauri\target\release\Lawliet.exe`
 - `client\src-tauri\target\release\bundle\nsis\Lawliet Digital Twin_0.1.1_x64-setup.exe`
+
+macOS 输出见 `docs/10-mac-handoff.md`。
 
 ## 数据位置
 
 桌面端数据默认位于：
 
 ```text
-%LOCALAPPDATA%\com.lawliet.digitaltwin\
+Windows: %LOCALAPPDATA%\com.lawliet.digitaltwin\
+macOS:   ~/Library/Application Support/com.lawliet.digitaltwin/
 ```
 
 v0.2 实际目录：
@@ -197,7 +201,7 @@ profiles/
 
 `install-token` 和 `model.json` 全局共享，其余数据按账号隔离。
 
-当前安装令牌是本地文件，不是系统密钥库。令牌隔离属于后续安全整改项。
+当前安装令牌是本地文件：Windows 使用 DPAPI，macOS 使用 `0600` 权限；仍不是系统密钥库。
 
 ## 注意事项
 

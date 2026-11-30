@@ -42,6 +42,13 @@ npm --prefix client run build
 npm --prefix client run lint
 ```
 
+文档：
+
+```sh
+node scripts/check-docs.mjs
+```
+
+- 修改 API、测试、版本、平台行为或当前任务状态时，必须同步当前事实文档。
 - 无法单元测试的部分必须明确标注“待主人功能验收”。
 - 不得声称已经完成真实功能验收。
 - 交付时说明新增和修改的测试、实际运行的命令、未覆盖范围。

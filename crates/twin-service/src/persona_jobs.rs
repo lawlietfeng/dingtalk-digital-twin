@@ -52,7 +52,7 @@ where
             .filter(|value| !value.trim().is_empty())
             .collect::<Vec<_>>(),
         Value::String(value) => value
-            .split(|character| matches!(character, '、' | ',' | '，' | ';' | '；'))
+            .split(['、', ',', '，', ';', '；'])
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .collect::<Vec<_>>(),
@@ -84,6 +84,8 @@ pub struct ProfileChunkObservation {
     pub changes: String,
     #[serde(default)]
     pub failed: bool,
+    #[serde(default)]
+    pub learning_message_ids: Vec<String>,
 }
 
 /// 会话画像生成任务。页面切换、服务重启后仍可查看进度。

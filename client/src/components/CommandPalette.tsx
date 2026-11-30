@@ -1,3 +1,4 @@
+import { commandShortcut, pageShortcut } from '../lib/desktop';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Moon, Pause, Play, Search, Sun } from 'lucide-react';
 import type { PageKey } from './AppShell';
@@ -35,12 +36,12 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const items: CommandItem[] = useMemo(() => [
-    { id: 'dashboard', group: '导航', label: '首页', hint: '工作台', shortcut: 'Alt 1', icon: <DashboardIcon />, run: () => onNavigate('dashboard') },
-    { id: 'tasks', group: '导航', label: '任务', hint: '任务与确认', shortcut: 'Alt 2', icon: <TasksIcon />, run: () => onNavigate('tasks') },
-    { id: 'memory', group: '导航', label: '记忆', hint: '记忆与关系', shortcut: 'Alt 3', icon: <MemoryIcon />, run: () => onNavigate('memory') },
-    { id: 'agents', group: '导航', label: '智能体', hint: '智能体与权限', shortcut: 'Alt 4', icon: <AgentIcon />, run: () => onNavigate('agents') },
-    { id: 'audit', group: '导航', label: '审计', hint: '审计与设置', shortcut: 'Alt 5', icon: <AuditIcon />, run: () => onNavigate('audit') },
-    { id: 'tools', group: '导航', label: '工具', hint: '工具与数据', shortcut: 'Alt 6', icon: <ToolsIcon />, run: () => onNavigate('tools') },
+    { id: 'dashboard', group: '导航', label: '首页', hint: '工作台', shortcut: pageShortcut(1), icon: <DashboardIcon />, run: () => onNavigate('dashboard') },
+    { id: 'tasks', group: '导航', label: '任务', hint: '任务与确认', shortcut: pageShortcut(2), icon: <TasksIcon />, run: () => onNavigate('tasks') },
+    { id: 'memory', group: '导航', label: '记忆', hint: '记忆与关系', shortcut: pageShortcut(3), icon: <MemoryIcon />, run: () => onNavigate('memory') },
+    { id: 'agents', group: '导航', label: '智能体', hint: '智能体与权限', shortcut: pageShortcut(4), icon: <AgentIcon />, run: () => onNavigate('agents') },
+    { id: 'audit', group: '导航', label: '审计', hint: '审计与设置', shortcut: pageShortcut(5), icon: <AuditIcon />, run: () => onNavigate('audit') },
+    { id: 'tools', group: '导航', label: '工具', hint: '工具与数据', shortcut: pageShortcut(6), icon: <ToolsIcon />, run: () => onNavigate('tools') },
     {
       id: 'pause',
       group: '操作',
@@ -149,7 +150,7 @@ export function CommandPalette({
         <footer className="command-footer">
           <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
           <span><kbd>Enter</kbd> 执行</span>
-          <span><kbd>Ctrl K</kbd> 打开</span>
+          <span><kbd>{commandShortcut}</kbd> 打开</span>
         </footer>
       </section>
     </div>

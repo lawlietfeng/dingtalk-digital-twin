@@ -6,14 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "sidecar:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-sidecar.ps1 -Profile debug",
-    "sidecar:release": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/prepare-sidecar.ps1 -Profile release",
-    "desktop:debug": "npm run sidecar:debug && npm run build && npx tauri build --debug",
-    "desktop:release": "npm run sidecar:release && npm run build && npx tauri build",
+    "sidecar:debug": "node ../scripts/prepare-sidecar.mjs debug",
+    "sidecar:release": "node ../scripts/prepare-sidecar.mjs release",
+    "desktop:debug": "node ../scripts/desktop.mjs debug",
+    "desktop:release": "node ../scripts/desktop.mjs release",
     "lint": "oxlint",
     "preview": "vite preview",
-    "desktop:dev": "npx tauri dev",
-    "dev:hot": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/dev-hot.ps1",
+    "desktop:dev": "node ../scripts/desktop.mjs dev",
+    "dev:hot": "node ../scripts/desktop.mjs hot",
     "verify:graph": "node --experimental-strip-types scripts/verify-graph-scene.mjs"
   },
   "dependencies": {

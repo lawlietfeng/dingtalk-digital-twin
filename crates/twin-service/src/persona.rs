@@ -4,6 +4,17 @@ use std::sync::RwLock;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LearningChoice {
+    Default,
+    Excluded,
+    StyleSample,
+}
+
+pub type LearningSources = HashMap<String, Vec<String>>;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GlobalPersona {
@@ -19,6 +30,10 @@ pub struct GlobalPersona {
     pub signature: String,
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub learning_sources: Option<LearningSources>,
+    #[serde(default)]
+    pub manually_saved: bool,
 }
 
 impl GlobalPersona {
@@ -62,6 +77,10 @@ pub struct ConversationProfile {
     pub model: String,
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub learning_message_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub learning_review_required: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -70,6 +89,10 @@ struct PersonaFile {
     global: GlobalPersona,
     #[serde(default)]
     conversations: HashMap<String, ConversationProfile>,
+    #[serde(default)]
+    learning: HashMap<String, HashMap<String, LearningChoice>>,
+    #[serde(default)]
+    style_samples: HashMap<String, Vec<(String, String)>>,
 }
 
 pub struct PersonaStore {
@@ -108,6 +131,97 @@ impl PersonaStore {
             .unwrap_or_default()
     }
 
+    pub fn learning_choices(&self, conversation_id: &str) -> HashMap<String, LearningChoice> {
+        self.data
+            .read()
+            .ok()
+            .and_then(|data| data.learning.get(conversation_id).cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn set_learning_choice(
+        &self,
+        conversation_id: &str,
+        message_ids: &[String],
+        choice: LearningChoice,
+        samples: Vec<(String, String)>,
+    ) -> Result<(), String> {
+        let mut data = self.data.write().map_err(|error| error.to_string())?;
+        let mut next = data.clone();
+        let choices = next.learning.entry(conversation_id.to_owned()).or_default();
+        for id in message_ids {
+            if choice == LearningChoice::Default {
+                choices.remove(id);
+            } else {
+                choices.insert(id.clone(), choice);
+            }
+        }
+        if choices.is_empty() {
+            next.learning.remove(conversation_id);
+        }
+        let saved_samples = next
+            .style_samples
+            .entry(conversation_id.to_owned())
+            .or_default();
+        saved_samples.retain(|(id, _)| !message_ids.contains(id));
+        saved_samples.extend(samples);
+        if saved_samples.is_empty() {
+            next.style_samples.remove(conversation_id);
+        }
+        self.persist(&next)?;
+        *data = next;
+        Ok(())
+    }
+
+    pub fn style_samples(&self, conversation_id: &str) -> Vec<(String, String)> {
+        self.data
+            .read()
+            .ok()
+            .and_then(|data| data.style_samples.get(conversation_id).cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn global_needs_review(&self, global: &GlobalPersona, bootstrap: &GlobalPersona) -> bool {
+        if global.manually_saved {
+            return false;
+        }
+        if let Some(sources) = &global.learning_sources {
+            return self.sources_excluded(sources);
+        }
+        !global.is_empty()
+            && global.name == bootstrap.name
+            && global.tone == bootstrap.tone
+            && global.principles == bootstrap.principles
+            && global.boundaries == bootstrap.boundaries
+            && global.signature == bootstrap.signature
+            && self.has_exclusions()
+    }
+
+    pub fn sources_excluded(&self, sources: &LearningSources) -> bool {
+        let Ok(data) = self.data.read() else {
+            return true;
+        };
+        sources.iter().any(|(conversation, ids)| {
+            data.learning.get(conversation).is_some_and(|choices| {
+                ids.iter()
+                    .any(|id| choices.get(id) == Some(&LearningChoice::Excluded))
+            })
+        })
+    }
+
+    pub fn has_exclusions(&self) -> bool {
+        self.data
+            .read()
+            .map(|data| {
+                data.learning.values().any(|choices| {
+                    choices
+                        .values()
+                        .any(|choice| *choice == LearningChoice::Excluded)
+                })
+            })
+            .unwrap_or(true)
+    }
+
     pub fn set_global(&self, mut persona: GlobalPersona) -> Result<GlobalPersona, String> {
         persona.updated_at = Some(Utc::now());
         let mut data = self.data.write().map_err(|error| error.to_string())?;
@@ -117,10 +231,10 @@ impl PersonaStore {
     }
 
     pub fn conversation(&self, conversation_id: &str) -> Option<ConversationProfile> {
-        self.data
-            .read()
-            .ok()
-            .and_then(|value| value.conversations.get(conversation_id).cloned())
+        let data = self.data.read().ok()?;
+        let mut profile = data.conversations.get(conversation_id)?.clone();
+        profile.learning_review_required = profile_needs_review(&data, &profile);
+        Some(profile)
     }
 
     pub fn set_conversation(
@@ -131,6 +245,10 @@ impl PersonaStore {
         profile.conversation_id = conversation_id.to_string();
         profile.updated_at = Some(Utc::now());
         let mut data = self.data.write().map_err(|error| error.to_string())?;
+        if profile_needs_review(&data, &profile) {
+            return Err("画像存在已排除或无法追溯的样本，请重新生成".to_string());
+        }
+        profile.learning_review_required = false;
         data.conversations
             .insert(conversation_id.to_string(), profile.clone());
         self.persist(&data)?;
@@ -140,9 +258,41 @@ impl PersonaStore {
     pub fn conversations(&self) -> Vec<ConversationProfile> {
         self.data
             .read()
-            .map(|value| value.conversations.values().cloned().collect())
+            .map(|data| {
+                data.conversations
+                    .values()
+                    .cloned()
+                    .map(|mut profile| {
+                        profile.learning_review_required = profile_needs_review(&data, &profile);
+                        profile
+                    })
+                    .collect()
+            })
             .unwrap_or_default()
     }
+}
+
+fn profile_needs_review(data: &PersonaFile, profile: &ConversationProfile) -> bool {
+    profile.source == "ai"
+        && data
+            .learning
+            .get(&profile.conversation_id)
+            .is_some_and(|choices| {
+                choices.iter().any(|(id, choice)| {
+                    *choice == LearningChoice::Excluded
+                        && profile
+                            .learning_message_ids
+                            .as_ref()
+                            .is_none_or(|ids| ids.contains(id))
+                })
+            })
+}
+
+pub fn chat_message_id(message: &Value) -> Option<&str> {
+    ["messageId", "message_id", "openMessageId"]
+        .into_iter()
+        .filter_map(|key| message.get(key).and_then(Value::as_str))
+        .find(|id| !id.is_empty())
 }
 
 fn default_bootstrap_status() -> String {

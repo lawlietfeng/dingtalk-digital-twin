@@ -1,3 +1,4 @@
+import { useConfirm } from '../hooks/useConfirm';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import type { TwinApi } from '../lib/api';
@@ -35,6 +36,7 @@ function hasProfileContent(profile: ConversationProfile | null): boolean {
 }
 
 export function PersonaPanel({ api, nodes, initialConversationId, onBack, onRefreshNodes }: PersonaPanelProps) {
+  const confirm = useConfirm();
   const toast = useToast();
   const [persona, setPersona] = useState<GlobalPersona | null>(null);
   const [profiles, setProfiles] = useState<ConversationProfile[]>([]);
@@ -241,7 +243,7 @@ export function PersonaPanel({ api, nodes, initialConversationId, onBack, onRefr
 
   async function applyBootstrap() {
     if (bootBusy || !bootstrap?.global) return;
-    if (!window.confirm('用这次生成的结果覆盖当前全局人设，并补充会话画像？')) return;
+    if (!await confirm('用这次生成的结果覆盖当前全局人设，并补充会话画像？')) return;
     setBootBusy(true);
     try {
       const saved = await api.applyPersonaBootstrap();
@@ -315,9 +317,9 @@ export function PersonaPanel({ api, nodes, initialConversationId, onBack, onRefr
     }
   }
 
-  function applyJobDraft() {
+  async function applyJobDraft() {
     if (!job?.result || job.conversation_id !== conversationId) return;
-    if (hasProfileContent(profile) && !window.confirm('用 AI 草案覆盖当前表单内容？不会自动保存。')) {
+    if (hasProfileContent(profile) && !await confirm('用 AI 草案覆盖当前表单内容？不会自动保存。')) {
       return;
     }
     setProfile(job.result);
@@ -338,19 +340,12 @@ export function PersonaPanel({ api, nodes, initialConversationId, onBack, onRefr
         return;
       }
     }
-    if (mode === 'full') {
-      const expected = stats ? Math.ceil(stats.analyzable / PROFILE_CHUNK_SIZE) : '未知';
-      if (!window.confirm(`将读取 DWS 当前可读取的全部消息，预计 ${expected} 个批次。生成可能需要几分钟，继续？`)) {
-        return;
-      }
-    }
-    if (mode === 'custom' && custom >= 1000) {
-      const expected = Math.ceil(custom / PROFILE_CHUNK_SIZE);
-      if (!window.confirm(`将分析最近 ${custom} 条消息，预计 ${expected} 个批次。继续？`)) {
-        return;
-      }
-    }
-    if (hasProfileContent(profile) && !window.confirm('重新生成会覆盖当前表单内容，但不会自动保存。继续？')) {
+    const scope = mode === 'full'
+      ? '将分析 DWS 当前可读取的全部消息，可能需要几分钟。'
+      : mode === 'custom' && custom >= 1000
+        ? `将分析最近 ${custom} 条消息，预计 ${Math.ceil(custom / PROFILE_CHUNK_SIZE)} 个批次。`
+        : '';
+    if ((scope || hasProfileContent(profile)) && !await confirm(`${scope}新画像将作为草案生成，保存前可先预览。继续生成？`)) {
       return;
     }
     setJobBusy(true);
@@ -632,7 +627,7 @@ export function PersonaPanel({ api, nodes, initialConversationId, onBack, onRefr
             className="button small primary"
             type="button"
             onClick={startGeneration}
-            disabled={!conversationId || jobBusy || jobActive}
+            disabled={!selectedOption || jobBusy || jobActive}
           >
             <Sparkles size={13} strokeWidth={1.8} />
             {jobBusy ? '启动中…' : jobActive ? '生成中…' : '重新生成'}
@@ -696,6 +691,9 @@ export function PersonaPanel({ api, nodes, initialConversationId, onBack, onRefr
 
         {profile ? (
           <div className="persona-form">
+            {profile.learning_review_required ? (
+              <div className="persona-job-error" role="status">部分消息已排除或来源无法追溯。生成新画像并预览后保存。</div>
+            ) : null}
             {profile.source === 'ai' ? (
               <div className="persona-ai-meta">
                 <span className="badge blue">AI 生成</span>
@@ -742,7 +740,7 @@ export function PersonaPanel({ api, nodes, initialConversationId, onBack, onRefr
                 onChange={(event) => setProfile({ ...profile, notes: event.target.value, source: 'manual' })}
               />
             </label>
-            <button className="button primary" type="button" onClick={saveProfile} disabled={saving}>
+            <button className="button primary" type="button" onClick={saveProfile} disabled={saving || (profile.source === 'ai' && profile.learning_review_required)}>
               {saving ? '保存中…' : '保存会话画像'}
             </button>
           </div>

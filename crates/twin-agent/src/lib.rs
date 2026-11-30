@@ -94,6 +94,21 @@ pub fn resolve_codex_binary() -> std::ffi::OsString {
     {
         return "codex".into();
     }
+    #[cfg(target_os = "macos")]
+    for candidate in [
+        "/opt/homebrew/bin/codex",
+        "/usr/local/bin/codex",
+        "/Applications/Codex.app/Contents/Resources/codex",
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    ] {
+        if Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            return candidate.into();
+        }
+    }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let dir = std::path::PathBuf::from(local)
             .join("OpenAI")
@@ -131,10 +146,16 @@ pub fn guard_log_path() -> PathBuf {
     guard_dir().join("guard.jsonl")
 }
 
+#[cfg(windows)]
+const DWS_SHIM: &str = "dws.cmd";
+#[cfg(unix)]
+const DWS_SHIM: &str = "dws";
+
+#[cfg(windows)]
 fn ensure_guard_shim() -> Option<PathBuf> {
     let dir = guard_dir();
     std::fs::create_dir_all(&dir).ok()?;
-    let cmd = dir.join("dws.cmd");
+    let cmd = dir.join(DWS_SHIM);
     let ps1 = dir.join("dws.ps1");
     let cmd_body = "@echo off\r\necho DWS CLI is blocked for Agent tasks; use the Tool Gateway. 1>&2\r\nexit /b 126\r\n";
     let ps1_body =
@@ -152,17 +173,48 @@ fn ensure_guard_shim() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// 运行一次守卫探针：直接调用 dws 应被 shim 拦截并写日志。
+#[cfg(unix)]
+fn ensure_guard_shim() -> Option<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let dir = guard_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(DWS_SHIM);
+    let body = "#!/bin/sh\necho 'DWS CLI is blocked for Agent tasks; use the Tool Gateway.' >&2\nexit 126\n";
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(body) {
+        let mut file = std::fs::OpenOptions::new()
+            .mode(0o700)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(path)
+            .ok()?;
+        file.write_all(body.as_bytes()).ok()?;
+    }
+    Some(dir)
+}
+
+/// 运行一次守卫探针，确认直接调用 dws 会被拦截。
 pub fn probe_guard() -> bool {
     let Some(dir) = ensure_guard_shim() else {
         return false;
     };
     let log = guard_log_path();
     let _ = std::fs::write(&log, "");
-    let base_path = std::env::var("PATH").unwrap_or_default();
-    let output = std::process::Command::new("cmd")
-        .args(["/C", "dws --version"])
-        .env("PATH", format!("{};{base_path}", dir.display()))
+    let base_path = std::env::var_os("PATH").unwrap_or_default();
+    let Ok(path) =
+        std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&base_path)))
+    else {
+        return false;
+    };
+    #[cfg(windows)]
+    let (shell, flag) = ("cmd", "/C");
+    #[cfg(unix)]
+    let (shell, flag) = ("/bin/sh", "-c");
+    let output = std::process::Command::new(shell)
+        .args([flag, "dws --version"])
+        .env("PATH", path)
         .env("TWIN_AGENT_GUARD_LOG", &log)
         .output();
     matches!(
@@ -275,18 +327,20 @@ fn prepare_guard_env(cmd: &mut tokio::process::Command) {
     if let Some(dir) = ensure_guard_shim() {
         let log = guard_log_path();
         let _ = std::fs::File::create(&log);
-        let mut entries = vec![dir.display().to_string()];
+        let mut entries = vec![dir.clone()];
         if let Some(path) = std::env::var_os("PATH") {
             for entry in std::env::split_paths(&path) {
                 let lower = entry.to_string_lossy().to_ascii_lowercase();
                 if lower.contains("dingtalk") || lower.contains("dws") {
                     continue;
                 }
-                entries.push(entry.display().to_string());
+                entries.push(entry);
             }
         }
-        cmd.env("PATH", entries.join(";"));
-        cmd.env("DWS_BIN", dir.join("dws.cmd"));
+        if let Ok(path) = std::env::join_paths(entries) {
+            cmd.env("PATH", path);
+        }
+        cmd.env("DWS_BIN", dir.join(DWS_SHIM));
         cmd.env("TWIN_AGENT_GUARD_LOG", log);
     }
     cmd.env("TWIN_AGENT_MODE", "1");
@@ -304,8 +358,15 @@ async fn terminate_process_tree(child: &mut tokio::process::Child) {
                 .status()
                 .await;
         }
-        #[cfg(not(windows))]
-        let _ = pid;
+        #[cfg(unix)]
+        {
+            let _ = tokio::process::Command::new("/bin/kill")
+                .args(["-KILL", "--", &format!("-{pid}")])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .await;
+        }
     }
     let _ = child.kill().await;
 }
@@ -406,6 +467,8 @@ impl CodexAdapter {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
         prepare_guard_env(&mut command);
+        #[cfg(unix)]
+        command.process_group(0);
         let mut child = command
             .spawn()
             .map_err(|error| AgentError::StartFailed(error.to_string()))?;
@@ -651,17 +714,21 @@ mod tests {
         assert!(!is_blocked_env_key("TWIN_AGENT_TOKEN"));
     }
 
-    #[cfg(windows)]
     #[test]
     fn guard_shim_blocks_direct_dws_call() {
         assert!(probe_guard());
     }
 
-    #[cfg(windows)]
     #[tokio::test]
     async fn prepared_agent_env_blocks_dws() {
+        #[cfg(windows)]
         let mut command = tokio::process::Command::new("cmd");
+        #[cfg(windows)]
         command.args(["/C", "dws --version"]);
+        #[cfg(unix)]
+        let mut command = tokio::process::Command::new("/bin/sh");
+        #[cfg(unix)]
+        command.args(["-c", "dws --version"]);
         prepare_guard_env(&mut command);
         let output = command.output().await.expect("run prepared command");
         assert_eq!(output.status.code(), Some(126));

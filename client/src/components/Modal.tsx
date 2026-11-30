@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { modalIn } from '../lib/motion';
 
 export interface ModalProps {
@@ -9,6 +9,7 @@ export interface ModalProps {
   cancelLabel?: string;
   danger?: boolean;
   busy?: boolean;
+  focusCancel?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -20,14 +21,18 @@ export function Modal({
   confirmLabel = '确认',
   cancelLabel = '取消',
   busy = false,
+  focusCancel = false,
   onConfirm,
   onCancel,
 }: ModalProps) {
   const backdropRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (open && backdropRef.current) modalIn(backdropRef.current);
-  }, [open]);
+    if (open && focusCancel) cancelRef.current?.focus();
+  }, [open, focusCancel]);
 
   useEffect(() => {
     if (!open) return;
@@ -44,11 +49,11 @@ export function Modal({
     <div className="modal-backdrop" ref={backdropRef} role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onCancel();
     }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-        <h2 id="modalTitle">{title}</h2>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <h2 id={titleId}>{title}</h2>
         <div className="modal-body">{children}</div>
         <div className="modal-actions">
-          <button className="button" type="button" onClick={onCancel} disabled={busy}>
+          <button className="button" ref={cancelRef} type="button" onClick={onCancel} disabled={busy}>
             {cancelLabel}
           </button>
           <button className="button primary" type="button" onClick={onConfirm} disabled={busy}>

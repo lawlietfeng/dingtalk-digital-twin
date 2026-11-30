@@ -34,6 +34,8 @@ import type {
   ServiceStatus,
   Task,
   TaskMessagePage,
+  LearningChoice,
+  LearningImpact,
   TaskState,
 } from './types';
 
@@ -555,6 +557,17 @@ export class TwinApi {
   memoryCandidates(status?: string): Promise<MemoryCandidate[]> {
     const query = status ? `?status=${encodeURIComponent(status)}` : '';
     return this.request<MemoryCandidate[]>(`/api/v1/memory/candidates${query}`);
+  }
+
+  taskLearningImpact(taskId: string): Promise<LearningImpact> {
+    return this.request(`/api/v1/tasks/${encodeURIComponent(taskId)}/learning`);
+  }
+
+  setTaskMessageLearning(taskId: string, messageIds: string[], choice: LearningChoice): Promise<LearningImpact> {
+    return this.request(`/api/v1/tasks/${encodeURIComponent(taskId)}/learning`, {
+      method: 'PUT',
+      body: JSON.stringify({ message_ids: messageIds, choice }),
+    });
   }
 
   createMemoryCandidate(input: {

@@ -1,19 +1,24 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[cfg(windows)]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager, RunEvent};
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 
+#[cfg(unix)]
+use std::os::unix::{fs::OpenOptionsExt, fs::PermissionsExt, process::CommandExt};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
@@ -23,6 +28,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SERVICE_ADDR: &str = "127.0.0.1:38080";
 const ACTIVE_PROFILE_FILE: &str = "active-profile.json";
 const PROFILE_REGISTRY_FILE: &str = "profiles.json";
+static DWS_INSTALL_LOCK: Mutex<()> = Mutex::new(());
+static SAVE_JSON_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +70,10 @@ struct LoginResult {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DwsVersionInfo {
+    installed: bool,
+    rollback_available: bool,
+    upgrade_supported: bool,
+    maintenance_hint: String,
     current: String,
     latest: String,
     update_available: bool,
@@ -135,9 +146,8 @@ fn dpapi_protect(data: &[u8]) -> Result<Vec<u8>, String> {
     if ok == 0 {
         return Err("DPAPI 加密失败".to_string());
     }
-    let bytes = unsafe {
-        std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
-    };
+    let bytes =
+        unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
     unsafe {
         LocalFree(output.pbData as *mut core::ffi::c_void);
     }
@@ -170,43 +180,53 @@ fn dpapi_unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
     if ok == 0 {
         return Err("DPAPI 解密失败".to_string());
     }
-    let bytes = unsafe {
-        std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
-    };
+    let bytes =
+        unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
     unsafe {
         LocalFree(output.pbData as *mut core::ffi::c_void);
     }
     Ok(bytes)
 }
 
-fn write_protected_token(path: &Path, token: &str) {
-    #[cfg(windows)]
+#[cfg(windows)]
+fn write_protected_token(path: &Path, token: &str) -> std::io::Result<()> {
     if let Ok(protected) = dpapi_protect(token.as_bytes()) {
-        let _ = fs::write(path, format!("dpapi:{}", STANDARD.encode(protected)));
-        return;
+        return fs::write(path, format!("dpapi:{}", STANDARD.encode(protected)));
     }
-    let _ = fs::write(path, token);
+    fs::write(path, token)
 }
 
-fn load_or_create_token(dir: &Path) -> String {
+#[cfg(unix)]
+fn write_protected_token(path: &Path, token: &str) -> std::io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    file.write_all(token.as_bytes())
+}
+
+fn load_or_create_token(dir: &Path) -> std::io::Result<String> {
     let path = dir.join("install-token");
     if let Ok(existing) = fs::read_to_string(&path) {
         let trimmed = existing.trim();
-        if let Some(encoded) = trimmed.strip_prefix("dpapi:") {
-            #[cfg(windows)]
-            if let Ok(decoded) = STANDARD.decode(encoded) {
-                if let Ok(token) = dpapi_unprotect(&decoded) {
-                    if let Ok(token) = String::from_utf8(token) {
-                        if token.len() >= 32 {
-                            return token;
-                        }
-                    }
-                }
-            }
+        #[cfg(windows)]
+        if let Some(encoded) = trimmed.strip_prefix("dpapi:")
+            && let Ok(decoded) = STANDARD.decode(encoded)
+            && let Ok(token) = dpapi_unprotect(&decoded)
+            && let Ok(token) = String::from_utf8(token)
+            && token.len() >= 32
+        {
+            return Ok(token);
         }
-        if trimmed.len() >= 32 {
-            write_protected_token(&path, trimmed);
-            return trimmed.to_string();
+        if trimmed.len() >= 32 && !trimmed.starts_with("dpapi:") {
+            #[cfg(windows)]
+            write_protected_token(&path, trimmed)?;
+            #[cfg(unix)]
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            return Ok(trimmed.to_string());
         }
     }
     let token = format!(
@@ -214,31 +234,110 @@ fn load_or_create_token(dir: &Path) -> String {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    let _ = fs::create_dir_all(dir);
-    write_protected_token(&path, &token);
-    token
+    fs::create_dir_all(dir)?;
+    write_protected_token(&path, &token)?;
+    Ok(token)
+}
+
+fn configured_dws_binary() -> Option<String> {
+    std::env::var("DWS_BIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
 }
 
 fn find_dws_binary() -> String {
-    if let Ok(value) = std::env::var("DWS_BIN") {
-        if !value.trim().is_empty() {
-            return value;
-        }
+    if let Some(binary) = configured_dws_binary() {
+        return binary;
     }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let candidate = PathBuf::from(appdata)
+    if let Some(binary) = downloaded_dws_binary().filter(|path| path.is_file()) {
+        return binary.to_string_lossy().into_owned();
+    }
+    platform_dws_binary()
+}
+
+#[cfg(windows)]
+fn downloaded_dws_binary() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|appdata| {
+        PathBuf::from(appdata)
             .join("npm")
             .join("node_modules")
             .join("dingtalk-workspace-cli")
             .join("vendor")
-            .join("dws.exe");
-        if candidate.exists() {
-            return candidate.to_string_lossy().into_owned();
+            .join("dws.exe")
+    })
+}
+
+#[cfg(not(windows))]
+fn downloaded_dws_binary() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| home.join(".dws/bin/dws"))
+}
+
+#[cfg(windows)]
+fn platform_dws_binary() -> String {
+    if let Some(home) = std::env::home_dir() {
+        let managed = home.join(".dws").join("bin").join("dws.exe");
+        if managed.is_file() {
+            return managed.to_string_lossy().into_owned();
         }
     }
     "dws.exe".to_string()
 }
 
+#[cfg(target_os = "macos")]
+fn platform_dws_binary() -> String {
+    fn resolve(bin_dir: PathBuf) -> Option<PathBuf> {
+        let launcher = bin_dir.join("dws");
+        let resolved = launcher.canonicalize().ok()?;
+        if resolved.file_name().is_some_and(|name| name == "dws.js") {
+            // npm 启动器依赖 Node 的 PATH，直接使用随包安装的原生二进制。
+            let native = resolved.parent()?.parent()?.join("vendor/dws");
+            return native.is_file().then_some(native);
+        }
+        resolved.is_file().then_some(launcher)
+    }
+
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::home_dir();
+    let bin_dirs = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))
+        .chain(home.iter().map(|dir| dir.join(".local/bin")));
+    if let Some(binary) = bin_dirs.into_iter().find_map(resolve) {
+        return binary.to_string_lossy().into_owned();
+    }
+
+    // Finder 启动的应用通常没有 nvm 添加的 PATH。
+    if let Some(nvm_dir) = std::env::var_os("NVM_DIR")
+        .map(PathBuf::from)
+        .or_else(|| home.map(|dir| dir.join(".nvm")))
+        && let Ok(versions) = fs::read_dir(nvm_dir.join("versions/node"))
+    {
+        let binary = versions
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let mut parts = name.to_str()?.strip_prefix('v')?.split('.');
+                let version = (
+                    parts.next()?.parse::<u32>().ok()?,
+                    parts.next()?.parse::<u32>().ok()?,
+                    parts.next()?.parse::<u32>().ok()?,
+                );
+                Some((version, resolve(entry.path().join("bin"))?))
+            })
+            .max_by_key(|(version, _)| *version);
+        if let Some((_, binary)) = binary {
+            return binary.to_string_lossy().into_owned();
+        }
+    }
+    "dws".to_string()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn platform_dws_binary() -> String {
+    "dws".to_string()
+}
+
+#[cfg(windows)]
 fn find_npm() -> String {
     if let Some(program_files) = std::env::var_os("ProgramFiles") {
         let candidate = PathBuf::from(program_files).join("nodejs").join("npm.cmd");
@@ -255,12 +354,60 @@ fn find_npm() -> String {
     "npm.cmd".to_string()
 }
 
+fn read_dws_version(binary: impl AsRef<std::ffi::OsStr>) -> Option<String> {
+    let mut command = Command::new(binary);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|version| !version.is_empty())
+}
+
+#[tauri::command]
+async fn dws_is_installed() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| read_dws_version(find_dws_binary()).is_some())
+        .await
+        .map_err(|error| error.to_string())
+}
+
 fn query_dws_version() -> Result<DwsVersionInfo, String> {
-    let value = run_dws(&["auth", "status", "-f", "json"])?;
-    let current = value
+    let Some(current) = read_dws_version(find_dws_binary()) else {
+        return Ok(DwsVersionInfo {
+            installed: false,
+            rollback_available: false,
+            upgrade_supported: false,
+            maintenance_hint: String::new(),
+            current: String::new(),
+            latest: String::new(),
+            update_available: false,
+            checked_at: None,
+            message: "尚未安装 DWS".to_string(),
+        });
+    };
+    let value = match run_dws(&["auth", "status", "-f", "json"]) {
+        Ok(value) => value,
+        Err(error) => {
+            return Ok(DwsVersionInfo {
+                installed: true,
+                rollback_available: false,
+                upgrade_supported: false,
+                maintenance_hint: String::new(),
+                current: current.clone(),
+                latest: current,
+                update_available: false,
+                checked_at: None,
+                message: error,
+            });
+        }
+    };
+    let current_from_status = value
         .pointer("/version_check/current")
         .and_then(Value::as_str)
-        .unwrap_or("")
+        .unwrap_or(&current)
         .to_string();
     let latest = value
         .pointer("/version_check/latest")
@@ -282,7 +429,11 @@ fn query_dws_version() -> Result<DwsVersionInfo, String> {
         .unwrap_or("")
         .to_string();
     Ok(DwsVersionInfo {
-        current,
+        installed: true,
+        rollback_available: false,
+        upgrade_supported: false,
+        maintenance_hint: String::new(),
+        current: current_from_status,
         latest,
         update_available,
         checked_at,
@@ -290,8 +441,200 @@ fn query_dws_version() -> Result<DwsVersionInfo, String> {
     })
 }
 
+fn dws_asset_name() -> Result<&'static str, String> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Ok("dws-windows-amd64.zip"),
+        ("windows", "aarch64") => Ok("dws-windows-arm64.zip"),
+        ("macos", "x86_64") => Ok("dws-darwin-amd64.tar.gz"),
+        ("macos", "aarch64") => Ok("dws-darwin-arm64.tar.gz"),
+        ("linux", "x86_64") => Ok("dws-linux-amd64.tar.gz"),
+        ("linux", "aarch64") => Ok("dws-linux-arm64.tar.gz"),
+        (os, arch) => Err(format!("DWS 暂不支持当前设备：{os}/{arch}")),
+    }
+}
+
+fn download_file(url: &str, path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = Command::new("curl.exe");
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(not(windows))]
+    let mut command = Command::new("curl");
+    let output = command
+        .args([
+            "--disable",
+            "--fail",
+            "--location",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--connect-timeout",
+            "15",
+            "--retry",
+            "2",
+            "--max-time",
+            "300",
+            "--output",
+        ])
+        .arg(path)
+        .arg(url)
+        .output()
+        .map_err(|error| format!("启动下载失败：{error}"))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(path);
+        return Err(format!(
+            "下载失败：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+fn extract_dws_archive(archive: &Path, destination: &Path) -> Result<(), String> {
+    fs::create_dir_all(destination).map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let result = {
+        Command::new("powershell.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .env("LAWLIET_DWS_ARCHIVE", archive)
+            .env("LAWLIET_DWS_EXTRACT_DIR", destination)
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath $env:LAWLIET_DWS_ARCHIVE -DestinationPath $env:LAWLIET_DWS_EXTRACT_DIR"])
+            .output()
+    };
+    #[cfg(not(windows))]
+    let result = Command::new("tar")
+        .args(["-xzf"])
+        .arg(archive)
+        .arg("-C")
+        .arg(destination)
+        .output();
+    let output = result.map_err(|error| format!("解压 DWS 文件失败：{error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "解压 DWS 文件失败：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+fn find_extracted_dws(dir: &Path) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            if let Some(binary) = find_extracted_dws(&path) {
+                return Some(binary);
+            }
+        } else if kind.is_file()
+            && entry.file_name() == if cfg!(windows) { "dws.exe" } else { "dws" }
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn install_dws_binary() -> Result<String, String> {
+    if let Some(version) = read_dws_version(find_dws_binary()) {
+        return Ok(version);
+    }
+    if configured_dws_binary().is_some() {
+        return Err("DWS_BIN 指向的 DWS 无法运行，请检查该路径后重试".to_string());
+    }
+    let target = downloaded_dws_binary().ok_or("无法定位 DWS 安装目录")?;
+    download_dws_binary(&target)
+}
+
+fn download_dws_binary(target: &Path) -> Result<String, String> {
+    let asset = dws_asset_name()?;
+    let install_dir = target.parent().ok_or("无法定位 DWS 安装目录")?;
+    fs::create_dir_all(install_dir).map_err(|error| error.to_string())?;
+    let temp_dir = install_dir.join(format!(".lawliet-dws-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&temp_dir).map_err(|error| error.to_string())?;
+    let result = (|| {
+        let manifest_path = temp_dir.join("package.json");
+        download_file(
+            "https://unpkg.com/dingtalk-workspace-cli@latest/package.json",
+            &manifest_path,
+        )?;
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(&manifest_path).map_err(|error| error.to_string())?)
+                .map_err(|error| format!("读取 DWS 版本信息失败：{error}"))?;
+        let version = manifest
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or("DWS 版本信息缺少版本号")?;
+        let asset_info = manifest
+            .pointer(&format!("/dwsUpgrade/assets/{asset}"))
+            .ok_or("DWS 版本信息中没有当前设备的安装包")?;
+        let expected_hash = asset_info
+            .get("sha256")
+            .and_then(Value::as_str)
+            .ok_or("DWS 安装包缺少校验值")?;
+        let archive = temp_dir.join(asset);
+        let url = format!("https://unpkg.com/dingtalk-workspace-cli@{version}/assets/{asset}");
+        download_file(&url, &archive)?;
+        let mut file = fs::File::open(&archive).map_err(|error| error.to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let actual_hash = format!("{:x}", hasher.finalize());
+        if actual_hash != expected_hash {
+            return Err("DWS 安装包校验失败，请重试".to_string());
+        }
+        let extracted = temp_dir.join("extracted");
+        extract_dws_archive(&archive, &extracted)?;
+        let binary = find_extracted_dws(&extracted).ok_or("安装包中没有找到 DWS 程序")?;
+        #[cfg(unix)]
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+        read_dws_version(&binary).ok_or("下载的 DWS 无法在当前设备运行")?;
+        fs::rename(&binary, target).map_err(|error| format!("安装 DWS 程序失败：{error}"))?;
+        Ok(version.to_string())
+    })();
+    let _ = fs::remove_dir_all(&temp_dir);
+    result
+}
+
+#[tauri::command]
+async fn dws_install(state: tauri::State<'_, ServiceProcess>) -> Result<String, String> {
+    let version = tauri::async_runtime::spawn_blocking(|| {
+        let _install = DWS_INSTALL_LOCK
+            .try_lock()
+            .map_err(|_| "DWS 正在安装，请稍候".to_string())?;
+        install_dws_binary()
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let profile = state
+        .profile
+        .lock()
+        .ok()
+        .and_then(|value| value.clone())
+        .or_else(|| read_active_profile(&state.global_dir));
+    if let Some(profile) = profile {
+        if let Err(error) = restart_service(&state, &profile) {
+            log::warn!("DWS 已安装，本地服务启动失败：{error}");
+        }
+    }
+    Ok(version)
+}
+
 fn run_dws(args: &[&str]) -> Result<Value, String> {
-    let output = Command::new(find_dws_binary())
+    let mut command = Command::new(find_dws_binary());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let output = command
         .args(args)
         .output()
         .map_err(|error| format!("启动 DWS 失败：{error}"))?;
@@ -313,31 +656,28 @@ fn run_dws_with_profile(args: &[&str], profile: &str) -> Result<Value, String> {
 }
 
 fn dws_version_text() -> String {
-    Command::new(find_dws_binary())
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-        .unwrap_or_default()
+    read_dws_version(find_dws_binary()).unwrap_or_default()
 }
 
 fn find_service_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    let workspace_debug = dir.join("../../../../target/debug/twin-service.exe");
-    let bundled = dir
-        .join("binaries")
-        .join("twin-service-x86_64-pc-windows-msvc.exe");
-    let local = dir.join("twin-service.exe");
-    let workspace_release = dir.join("../../../../target/release/twin-service.exe");
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let name = format!("twin-service{suffix}");
+    let workspace_debug = dir.join("../../../../target/debug").join(&name);
+    let bundled = dir.join("binaries").join(format!(
+        "twin-service-{}{suffix}",
+        env!("TAURI_BUILD_TARGET")
+    ));
+    let local = dir.join(&name);
+    let workspace_release = dir.join("../../../../target/release").join(&name);
     // 开发模式下优先使用刚构建的 workspace 二进制，避免旧 sidecar 副本覆盖新代码。
     let candidates = if cfg!(debug_assertions) {
         [workspace_debug, bundled, local, workspace_release]
     } else {
         [local, bundled, workspace_release, workspace_debug]
     };
-    candidates.into_iter().find(|path| path.exists())
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 fn service_is_running() -> bool {
@@ -398,8 +738,11 @@ fn write_active_profile(global_dir: &Path, profile: Option<&str>) -> Result<(), 
         Some(profile) => json!({ "profile": profile }),
         None => json!({ "profile": null }),
     };
-    fs::write(path, serde_json::to_vec_pretty(&payload).map_err(|error| error.to_string())?)
-        .map_err(|error| error.to_string())
+    fs::write(
+        path,
+        serde_json::to_vec_pretty(&payload).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn load_registry(global_dir: &Path) -> Vec<ProfileRecord> {
@@ -520,9 +863,9 @@ fn sync_profiles(global_dir: &Path) -> Result<Vec<ProfileSummary>, String> {
             .get("profiles")
             .and_then(Value::as_array)
             .map(|profiles| {
-                profiles
-                    .iter()
-                    .any(|item| item.get("profile").and_then(Value::as_str) == Some(record.profile.as_str()))
+                profiles.iter().any(|item| {
+                    item.get("profile").and_then(Value::as_str) == Some(record.profile.as_str())
+                })
             })
             .unwrap_or(false)
         {
@@ -570,7 +913,7 @@ fn start_service(
         return Ok(None);
     }
     let Some(binary) = find_service_binary() else {
-        return Err("未找到 twin-service.exe".to_string());
+        return Err("未找到本地服务 twin-service".to_string());
     };
     let workspace = profile_workspace_dir(data_dir);
     fs::create_dir_all(&workspace).map_err(|error| format!("创建工作区失败：{error}"))?;
@@ -598,6 +941,8 @@ fn start_service(
         .stderr(Stdio::null());
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    command.process_group(0);
     command
         .spawn()
         .map(Some)
@@ -607,11 +952,25 @@ fn start_service(
 fn stop_service(state: &ServiceProcess) {
     if let Ok(mut guard) = state.child.lock() {
         if let Some(mut child) = guard.take() {
-            let pid = child.id().to_string();
             #[cfg(windows)]
             {
                 let _ = Command::new("taskkill")
-                    .args(["/PID", pid.as_str(), "/T", "/F"])
+                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .output();
+            }
+            #[cfg(unix)]
+            {
+                // 先关闭 stdin，让服务有机会注销 DWS 监听。
+                drop(child.stdin.take());
+                for _ in 0..15 {
+                    match child.try_wait() {
+                        Ok(Some(_)) => return,
+                        Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                        Err(_) => break,
+                    }
+                }
+                let _ = Command::new("/bin/kill")
+                    .args(["-KILL", "--", &format!("-{}", child.id())])
                     .output();
             }
             let _ = child.kill();
@@ -620,20 +979,15 @@ fn stop_service(state: &ServiceProcess) {
     }
 }
 
+#[cfg(windows)]
 fn stop_dws_processes() {
-    #[cfg(windows)]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/IM", "dws.exe", "/T", "/F"])
-            .output();
-    }
+    let _ = Command::new("taskkill")
+        .args(["/IM", "dws.exe", "/T", "/F"])
+        .output();
     std::thread::sleep(Duration::from_millis(800));
 }
 
-fn restart_service(
-    state: &ServiceProcess,
-    profile: &str,
-) -> Result<BootstrapInfo, String> {
+fn restart_service(state: &ServiceProcess, profile: &str) -> Result<BootstrapInfo, String> {
     let data_dir = profile_data_dir(&state.global_dir, profile);
     migrate_legacy_data(&state.global_dir, &data_dir)?;
     stop_service(state);
@@ -676,13 +1030,19 @@ fn login_dws(app: &tauri::AppHandle, device: bool) -> Result<(), String> {
     let stderr_handle = stderr.map(|stderr| {
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = stderr_app.emit("dws-login-output", json!({ "stream": "stderr", "line": line }));
+                let _ = stderr_app.emit(
+                    "dws-login-output",
+                    json!({ "stream": "stderr", "line": line }),
+                );
             }
         })
     });
     if let Some(stdout) = child.stdout.take() {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let _ = app.emit("dws-login-output", json!({ "stream": "stdout", "line": line }));
+            let _ = app.emit(
+                "dws-login-output",
+                json!({ "stream": "stdout", "line": line }),
+            );
         }
     }
     let status = child.wait().map_err(|error| error.to_string())?;
@@ -697,7 +1057,9 @@ fn login_dws(app: &tauri::AppHandle, device: bool) -> Result<(), String> {
 
 #[tauri::command]
 fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
-    app.autolaunch().is_enabled().map_err(|error| error.to_string())
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -728,12 +1090,133 @@ fn set_pending_count(app: tauri::AppHandle, count: usize) {
 
 #[tauri::command]
 fn notify_pending(app: tauri::AppHandle, title: String, body: String) {
-    let _ = app
-        .notification()
-        .builder()
-        .title(title)
-        .body(body)
-        .show();
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+#[tauri::command]
+async fn save_json(
+    window: tauri::WebviewWindow,
+    filename: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _dialog = SAVE_JSON_LOCK
+            .try_lock()
+            .map_err(|_| "已有保存窗口打开".to_string())?;
+        let selected = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("保存 JSON")
+            .set_file_name(filename)
+            .add_filter("JSON", &["json"])
+            .blocking_save_file();
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        let path = selected.into_path().map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        let destination =
+            path.with_file_name(format!(".lawliet-export-{}.tmp", uuid::Uuid::new_v4()));
+        #[cfg(not(unix))]
+        let destination = path.clone();
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let result = options
+            .open(&destination)
+            .and_then(|mut file| file.write_all(content.as_bytes()));
+        #[cfg(unix)]
+        let result = result
+            .and_then(|_| fs::rename(&destination, &path))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&destination);
+            });
+        result.map_err(|error| format!("保存文件失败：{error}"))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_web_link(url: String) -> Result<(), String> {
+    let url = tauri::Url::parse(&url).map_err(|_| "链接格式无效".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("仅支持打开 HTTP 或 HTTPS 链接".to_string());
+    }
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_cached_media(
+    state: tauri::State<'_, ServiceProcess>,
+    filename: String,
+) -> Result<(), String> {
+    if filename.is_empty() || filename.contains(['/', '\\', ':']) || filename.contains("..") {
+        return Err("附件文件名无效".to_string());
+    }
+    let data_dir = state
+        .data_dir
+        .lock()
+        .map_err(|error| error.to_string())?
+        .clone()
+        .ok_or("当前没有活跃账号")?;
+    let settings: Value = fs::read(data_dir.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let configured = Path::new(settings["media_dir"].as_str().unwrap_or("work/media"));
+    let primary = data_dir.join(configured);
+    let legacy = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(configured);
+    let path = [primary, legacy]
+        .into_iter()
+        .find_map(|root| {
+            let root = root.canonicalize().ok()?;
+            let path = root.join(&filename).canonicalize().ok()?;
+            (path.starts_with(&root) && path.is_file()).then_some(path)
+        })
+        .ok_or("附件尚未下载或缓存已清理")?;
+    let has_preview_app = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "jpg"
+                    | "jpeg"
+                    | "png"
+                    | "gif"
+                    | "webp"
+                    | "bmp"
+                    | "heic"
+                    | "tiff"
+                    | "pdf"
+                    | "txt"
+                    | "md"
+                    | "json"
+                    | "csv"
+                    | "doc"
+                    | "docx"
+                    | "xls"
+                    | "xlsx"
+                    | "ppt"
+                    | "pptx"
+                    | "mp3"
+                    | "mp4"
+                    | "mov"
+                    | "wav"
+            )
+        });
+    if has_preview_app {
+        tauri_plugin_opener::open_path(path, None::<&str>)
+    } else {
+        tauri_plugin_opener::reveal_item_in_dir(&path)
+    }
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -756,7 +1239,9 @@ fn bootstrap(state: tauri::State<'_, ServiceProcess>) -> BootstrapInfo {
 }
 
 #[tauri::command]
-async fn profiles_list(state: tauri::State<'_, ServiceProcess>) -> Result<Vec<ProfileSummary>, String> {
+async fn profiles_list(
+    state: tauri::State<'_, ServiceProcess>,
+) -> Result<Vec<ProfileSummary>, String> {
     let global_dir = state.global_dir.clone();
     tauri::async_runtime::spawn_blocking(move || sync_profiles(&global_dir))
         .await
@@ -775,12 +1260,14 @@ async fn profiles_login(
         .await
         .map_err(|error| error.to_string())??;
     let current_profile = tauri::async_runtime::spawn_blocking(|| {
-        run_dws(&["profile", "list", "-f", "json"]).ok().and_then(|value| {
-            value
-                .get("currentProfile")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-        })
+        run_dws(&["profile", "list", "-f", "json"])
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("currentProfile")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            })
     })
     .await
     .map_err(|error| error.to_string())?;
@@ -823,11 +1310,7 @@ async fn profiles_logout(
     state: tauri::State<'_, ServiceProcess>,
     profile: String,
 ) -> Result<Vec<ProfileSummary>, String> {
-    let active = state
-        .profile
-        .lock()
-        .ok()
-        .and_then(|value| value.clone());
+    let active = state.profile.lock().ok().and_then(|value| value.clone());
     if active.as_deref() == Some(profile.as_str()) {
         stop_service(&state);
         write_active_profile(&state.global_dir, None)?;
@@ -863,11 +1346,7 @@ fn profiles_delete_data(
     if !confirm {
         return Err("删除数据必须显式确认".to_string());
     }
-    let active = state
-        .profile
-        .lock()
-        .ok()
-        .and_then(|value| value.clone());
+    let active = state.profile.lock().ok().and_then(|value| value.clone());
     if active.as_deref() == Some(profile.as_str()) {
         stop_service(&state);
         write_active_profile(&state.global_dir, None)?;
@@ -886,13 +1365,32 @@ fn profiles_delete_data(
 }
 
 #[tauri::command]
-async fn dws_version_info() -> Result<DwsVersionInfo, String> {
-    tauri::async_runtime::spawn_blocking(query_dws_version)
-        .await
-        .map_err(|error| error.to_string())?
+async fn dws_version_info(
+    state: tauri::State<'_, ServiceProcess>,
+) -> Result<DwsVersionInfo, String> {
+    let global_dir = state.global_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut info = query_dws_version()?;
+        #[cfg(target_os = "macos")]
+        if info.installed {
+            (
+                info.upgrade_supported,
+                info.rollback_available,
+                info.maintenance_hint,
+            ) = mac_dws::capabilities(&global_dir);
+        }
+        #[cfg(windows)]
+        {
+            info.upgrade_supported = info.installed;
+            info.rollback_available = global_dir.join("dws-backup.json").is_file();
+        }
+        Ok(info)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
-
+#[cfg(windows)]
 fn backup_dws_binary(global_dir: &Path) -> Result<DwsBackupRecord, String> {
     let original = PathBuf::from(find_dws_binary());
     if !original.exists() {
@@ -926,7 +1424,10 @@ fn smoke_test_dws(profile: &str) -> Vec<String> {
         ("auth status", vec!["auth", "status", "-f", "json"]),
         ("profile list", vec!["profile", "list", "-f", "json"]),
         ("calendar today", vec!["calendar", "+today", "-f", "json"]),
-        ("todo related", vec!["todo", "+get-related-tasks", "-f", "json"]),
+        (
+            "todo related",
+            vec!["todo", "+get-related-tasks", "-f", "json"],
+        ),
         ("event status", vec!["event", "status", "-f", "json"]),
     ];
     checks
@@ -938,10 +1439,9 @@ fn smoke_test_dws(profile: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(windows)]
 #[tauri::command]
-async fn dws_upgrade(
-    state: tauri::State<'_, ServiceProcess>,
-) -> Result<DwsUpgradeResult, String> {
+async fn dws_upgrade(state: tauri::State<'_, ServiceProcess>) -> Result<DwsUpgradeResult, String> {
     let profile = state
         .profile
         .lock()
@@ -995,10 +1495,7 @@ async fn dws_upgrade(
                 .join("WindowsPowerShell")
                 .join("Modules")
                 .display(),
-            program_files
-                .join("PowerShell")
-                .join("Modules")
-                .display(),
+            program_files.join("PowerShell").join("Modules").display(),
         );
         Command::new(find_npm())
             .env("PSModulePath", ps_module_path)
@@ -1051,6 +1548,7 @@ async fn dws_upgrade(
     })
 }
 
+#[cfg(windows)]
 #[tauri::command]
 async fn dws_rollback(state: tauri::State<'_, ServiceProcess>) -> Result<String, String> {
     let profile = state
@@ -1071,11 +1569,54 @@ async fn dws_rollback(state: tauri::State<'_, ServiceProcess>) -> Result<String,
     Ok(format!("已回滚到 {}", record.version))
 }
 
+#[cfg(target_os = "macos")]
+mod mac_dws;
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn dws_upgrade(app: tauri::AppHandle) -> Result<DwsUpgradeResult, String> {
+    tauri::async_runtime::spawn_blocking(move || mac_dws::change_version(&app.state(), false))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn dws_rollback(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = mac_dws::change_version(&app.state(), true)?;
+        if result.smoke_failures.is_empty() {
+            Ok(format!("已回滚到 {}", result.new_version))
+        } else {
+            Ok(format!(
+                "已回滚到 {}，只读检查异常：{}",
+                result.new_version,
+                result.smoke_failures.join("；")
+            ))
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[tauri::command]
+fn dws_upgrade() -> Result<DwsUpgradeResult, String> {
+    Err("请使用原安装方式更新 DWS".into())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[tauri::command]
+fn dws_rollback() -> Result<String, String> {
+    Err("请使用原安装方式恢复 DWS".into())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -1088,34 +1629,45 @@ pub fn run() {
             profiles_logout,
             profiles_delete_data,
             dws_version_info,
+            dws_is_installed,
+            dws_install,
             dws_upgrade,
             dws_rollback,
             set_pending_count,
             notify_pending,
+            save_json,
+            open_web_link,
+            open_cached_media,
             get_autostart,
             set_autostart
         ])
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                let main_window = window.clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = main_window.hide();
+                    }
+                });
+            }
             let global_dir = app
                 .path()
                 .app_local_data_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
-            let _ = fs::create_dir_all(&global_dir);
-            let token = load_or_create_token(&global_dir);
-            let profiles = sync_profiles(&global_dir).unwrap_or_default();
-            let active = read_active_profile(&global_dir)
-                .or_else(|| {
-                    profiles
-                        .iter()
-                        .find(|profile| profile.active)
-                        .map(|profile| profile.profile.clone())
-                })
-                .or_else(|| {
-                    profiles
-                        .iter()
-                        .find(|profile| profile.status == "active")
-                        .map(|profile| profile.profile.clone())
-                });
+            let token = load_or_create_token(&global_dir)?;
+            let active = match sync_profiles(&global_dir) {
+                Ok(profiles) => profiles
+                    .iter()
+                    .filter(|profile| profile.status == "active")
+                    .max_by_key(|profile| profile.active)
+                    .map(|profile| profile.profile.clone()),
+                Err(error) => {
+                    log::warn!("读取 DWS 账号失败：{error}");
+                    read_active_profile(&global_dir)
+                }
+            };
             let mut child = None;
             let mut data_dir = None;
             let mut active_profile = None;
@@ -1141,8 +1693,8 @@ pub fn run() {
                 data_dir: Mutex::new(data_dir),
                 profile: Mutex::new(active_profile),
             });
-            let mut tray_builder = tauri::tray::TrayIconBuilder::with_id("main")
-                .tooltip("Lawliet · 钉钉数字分身");
+            let mut tray_builder =
+                tauri::tray::TrayIconBuilder::with_id("main").tooltip("Lawliet · 钉钉数字分身");
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
@@ -1162,6 +1714,14 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Reopen { .. } = event
+            && let Some(window) = app_handle.get_webview_window("main")
+        {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
         if let RunEvent::Exit = event {
             if let Some(state) = app_handle.try_state::<ServiceProcess>() {
                 stop_service(&state);

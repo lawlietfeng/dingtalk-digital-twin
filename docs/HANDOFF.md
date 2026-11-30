@@ -1,5 +1,34 @@
 # 项目交接（压缩版）
 
+## 2026-11-30 macOS 兼容修复
+
+本轮优先交付 macOS 开发者预览版。Windows 回归、正式签名和公证暂缓。macOS 兼容修复与此前的学习控制、消息过滤和会话画像改动已统一整理并提交。
+
+### 已完成
+
+- 将 17 处 `window.confirm()` 改用应用内确认框，覆盖画像重新生成、记忆撤销、账号数据删除、备份、日程和待办等操作。
+- 外部链接交给默认浏览器打开，常见媒体与文档交给系统应用打开，其他附件在 Finder 中显示。JSON 导出和明文备份使用原生保存对话框。
+- macOS 使用 `⌘K` 打开命令面板，`⌘1–6` 切换页面。关闭主窗口后继续监听，点击 Dock 或菜单栏图标恢复，`⌘Q` 退出并停止后台服务。
+- DWS 按安装来源调用对应的升级流程。客户端管理的安装有备份时可回滚。npm 和 Homebrew 安装的回滚由原安装方式管理。
+- 应用和内置服务的最低版本统一为 macOS 11.0，支持构建 Apple 芯片和 Intel 预览版。Mac 版 `dev:hot` 在服务源码变化后重建并重启桌面窗口。连接帮助改用通用命令。 [构建与试用说明](10-mac-handoff.md)
+
+### 验证结果
+
+- Rust workspace 70 项测试通过（`twin-service` 48 项）；`cargo clippy --workspace --all-targets -- -D warnings`、格式和差异检查通过。前端构建通过；lint 退出成功，仍有 22 条警告。
+- 在 macOS 原生桌面客户端用模拟 DWS 和模型验证了「收消息 → 出草稿 → 手动确认发送并回读」、已有画像的重新生成与取消、快捷键、附件打开、关闭窗口后继续运行及重新打开。原生保存对话框已验证打开和取消。
+- 两种 DMG 均通过校验并成功挂载。应用与内置服务的架构匹配，最低系统版本均为 macOS 11.0。Intel 应用和服务在 Apple 芯片 Mac 的 Rosetta 下启动过，尚待 Intel 实机验收。
+- 在隔离环境验证了客户端管理版 DWS 升级与回滚，以及 npm 从 1.0.66 升到 1.0.70。`dev:hot` 已验证检测变更、重新构建并启动服务。
+
+### 产物和接手事项
+
+- Apple 芯片安装包位于 `client/src-tauri/target/release/bundle/dmg/Lawliet Digital Twin_0.1.1_aarch64.dmg`，SHA256 `fa03b1bb467b8b81ac7a917fa2a672635029fe72f7ed20f3643f547b4c03bf16`。
+- Intel 安装包位于 `client/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/Lawliet Digital Twin_0.1.1_x64.dmg`，SHA256 `22a1f3c0ae584853b612d6573164070d520ed5b9c44f0696c35c6eaf1599b947`。
+- 最新 Apple 芯片预览版已安装到 `~/Applications/Lawliet Digital Twin.app` 并启动，主程序哈希与最新构建一致。本机钉钉授权正常，DWS 仍是 npm 安装的 1.0.66。
+- 优先在「审计与设置」验收导出及明文备份，选定保存路径后确认文件能写入且 JSON 可读，并检查写入失败提示。随后用真实测试会话复测现有画像重新生成，以及审核、发送和回读。使用指定的测试会话，由用户确认发送。
+- DWS 尚需验证 Homebrew 安装路径，以及本机 npm 安装通过桌面端升级后能恢复监听。隔离验收脚本在本机临时目录，未纳入仓库。
+
+### 2026-11-26 历史记录
+
 更新时间：2026-11-26 19:40
 当前状态：v0.2 自用功能已完成；45 项自动验证通过；剩余为模块拆分和统一回读
 
@@ -18,12 +47,12 @@
 - 服务端：Rust（Axum）
 - 记忆：Grafeo 图数据库 + 本地快照
 - Agent：Codex Adapter
-- DWS：v1.0.70，已真实授权并完成升级
+- DWS：Windows 验证环境 v1.0.70；macOS 本机 npm 安装 v1.0.66，待升级
 - 版本：0.1.1
-- 当前代码基线：`cef4efc`；v0.2 改动未提交
-- 工作区状态：v0.2 功能、测试和文档改动未提交
+- 当前代码：macOS 预览修复和相关 v0.2 功能已提交到 `main`
+- 工作区状态：收尾检查后保持干净
 - 安装包构建提交：`c721d0e`
-- 安装包：`client/src-tauri/target/release/bundle/nsis/Lawliet Digital Twin_0.1.1_x64-setup.exe`
+- Windows 安装包：`client/src-tauri/target/release/bundle/nsis/Lawliet Digital Twin_0.1.1_x64-setup.exe`
 - SHA256：`7656CE2D695AC321AF9F6799217D4B901E08C0265F53DF935E881C076EACD071`
 - 构建时间：2026-11-26 23:52
 
@@ -47,7 +76,7 @@
 - 密码短语加密备份、永久保留、恢复和手动删除
 - 从聊天学习记忆候选、确认、忽略、关系/上下文/路径查询、Q1-Q10 查询、冲突处理和手动删除
 - 30 分钟限时完全访问授权、自动到期和撤销
-- Tauri CSP 已收紧，安装令牌使用 DPAPI 保护
+- Tauri CSP 已收紧，安装令牌在 Windows 使用 DPAPI、macOS 使用 `0600` 文件权限保护
 - Agent 只读工具网关：任务级令牌、9 个只读工具、写工具返回 `AGENT_TOOL_NOT_ALLOWED`
 - Agent 令牌绑定任务、工具范围和 65 分钟有效期，任务结束立即撤销
 - Agent 子进程清理 DWS 环境变量和 PATH；直接调用 `dws` 被 shim 拦截

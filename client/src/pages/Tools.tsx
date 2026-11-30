@@ -1,3 +1,5 @@
+import { externalLink, mediaLink } from '../lib/desktop';
+import { useConfirm } from '../hooks/useConfirm';
 import { useEffect, useState } from 'react';
 import { CalendarDays, Download, Link2, ListTodo, RefreshCw, RotateCcw, Server, Upload } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
@@ -88,6 +90,7 @@ function loadDownloads(): DownloadItem[] {
 }
 
 export function Tools({ api }: { api: TwinApi }) {
+  const confirm = useConfirm();
   const toast = useToast();
   const [node, setNode] = useState('');
   const [filename, setFilename] = useState('');
@@ -206,7 +209,7 @@ export function Tools({ api }: { api: TwinApi }) {
       toast('时间格式无效。');
       return;
     }
-    if (!window.confirm(`创建日程「${calendarForm.title}」？`)) return;
+    if (!await confirm(`创建日程「${calendarForm.title}」？`)) return;
     try {
       await api.calendarCreate({ title: calendarForm.title.trim(), start, end });
       setCalendarForm({ title: '', start: '', end: '' });
@@ -219,7 +222,7 @@ export function Tools({ api }: { api: TwinApi }) {
 
   async function cancelCalendar(event: CalendarEvent) {
     if (!event.eventId) return;
-    if (!window.confirm(`取消日程「${event.title || event.eventId}」？`)) return;
+    if (!await confirm(`取消日程「${event.title || event.eventId}」？`)) return;
     try {
       await api.calendarCancel({ event_id: event.eventId });
       toast('日程已取消。');
@@ -235,7 +238,7 @@ export function Tools({ api }: { api: TwinApi }) {
       toast('请填写待办标题和执行人 userId。');
       return;
     }
-    if (!window.confirm(`创建待办「${todoForm.title}」？`)) return;
+    if (!await confirm(`创建待办「${todoForm.title}」？`)) return;
     try {
       await api.todoCreate({
         title: todoForm.title.trim(),
@@ -253,7 +256,7 @@ export function Tools({ api }: { api: TwinApi }) {
 
   async function completeTodo(task: TodoTask) {
     if (!task.taskId) return;
-    if (!window.confirm(`完成待办「${task.title || task.taskId}」？`)) return;
+    if (!await confirm(`完成待办「${task.title || task.taskId}」？`)) return;
     try {
       await api.todoComplete({ task_id: task.taskId });
       toast('待办已完成。');
@@ -265,7 +268,7 @@ export function Tools({ api }: { api: TwinApi }) {
 
   async function deleteTodo(task: TodoTask) {
     if (!task.taskId) return;
-    if (!window.confirm(`删除待办「${task.title || task.taskId}」？该操作不可撤销。`)) return;
+    if (!await confirm(`删除待办「${task.title || task.taskId}」？该操作不可撤销。`)) return;
     try {
       await api.todoDelete({ task_id: task.taskId });
       toast('待办已删除。');
@@ -275,14 +278,29 @@ export function Tools({ api }: { api: TwinApi }) {
     }
   }
 
-  async function checkDws() {
+  async function checkDws(showToast = false) {
     if (!IS_TAURI) return;
     setDwsBusy(true);
     setDwsError(null);
     try {
       const info = await invoke<DwsVersionInfo>('dws_version_info');
       setDwsVersion(info);
-      if (!info.updateAvailable) toast('DWS 已是最新版本。');
+      if (showToast && info.checkedAt && !info.updateAvailable) toast('DWS 已是最新版本。');
+    } catch (error) {
+      setDwsError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDwsBusy(false);
+    }
+  }
+
+  async function installDws() {
+    if (!IS_TAURI || dwsBusy) return;
+    setDwsBusy(true);
+    setDwsError(null);
+    try {
+      const version = await invoke<string>('dws_install');
+      toast(`DWS ${version} 已下载并安装。`);
+      await checkDws();
     } catch (error) {
       setDwsError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -302,7 +320,7 @@ export function Tools({ api }: { api: TwinApi }) {
       toast(error instanceof Error ? error.message : '无法检查任务状态');
       return;
     }
-    if (!window.confirm('升级 DWS 会进入维护模式并重启本地服务。升级前会备份旧版本，确认继续？')) return;
+    if (!await confirm(`升级 DWS 会短暂停止本地服务。${dwsVersion?.maintenanceHint ?? ''}。继续升级？`)) return;
     setDwsBusy(true);
     setDwsError(null);
     setDwsResult(null);
@@ -320,7 +338,7 @@ export function Tools({ api }: { api: TwinApi }) {
 
   async function rollbackDws() {
     if (!IS_TAURI || dwsBusy) return;
-    if (!window.confirm('确认回滚到上一版 DWS？本地服务会短暂重启。')) return;
+    if (!await confirm('确认回滚到上一版 DWS？本地服务会短暂重启。')) return;
     setDwsBusy(true);
     setDwsError(null);
     try {
@@ -359,8 +377,8 @@ export function Tools({ api }: { api: TwinApi }) {
             <Server size={15} strokeWidth={1.8} />
             <h2>运行环境</h2>
           </div>
-          <span className={`badge ${dwsVersion?.updateAvailable ? 'blue' : 'sage'}`}>
-            {dwsVersion?.updateAvailable ? '有更新' : dwsVersion ? '已是最新' : '未检查'}
+          <span className={`badge ${!dwsVersion?.installed ? 'neutral' : dwsVersion.updateAvailable ? 'blue' : 'sage'}`}>
+            {!dwsVersion ? '未检查' : !dwsVersion.installed ? '未安装' : dwsVersion.updateAvailable ? '有更新' : '已安装'}
           </span>
         </div>
         {!IS_TAURI ? (
@@ -373,18 +391,28 @@ export function Tools({ api }: { api: TwinApi }) {
               <div className="runtime-fact"><span>上次检查</span><strong>{dwsVersion?.checkedAt ? new Date(dwsVersion.checkedAt).toLocaleString() : '—'}</strong></div>
             </div>
             {dwsVersion?.message ? <div className="runtime-message">{dwsVersion.message}</div> : null}
+            {dwsVersion?.maintenanceHint ? <div className="runtime-message">{dwsVersion.maintenanceHint}</div> : null}
             {dwsError ? <div className="connect-error">{dwsError}</div> : null}
             <div className="runtime-actions">
-              <button className="button small" type="button" onClick={() => void checkDws()} disabled={dwsBusy}>
+              {dwsVersion?.installed === false ? (
+                <button className="button small primary" type="button" onClick={() => void installDws()} disabled={dwsBusy}>
+                  {dwsBusy ? '下载并安装中…' : '下载并安装 DWS'}
+                </button>
+              ) : null}
+              <button className="button small" type="button" onClick={() => void checkDws(true)} disabled={dwsBusy}>
                 {dwsBusy ? '检查中…' : '检查更新'}
               </button>
-              <button className="button small primary" type="button" onClick={() => void upgradeDws()} disabled={dwsBusy || !dwsVersion?.updateAvailable}>
-                升级 DWS
-              </button>
-              <button className="button small ghost" type="button" onClick={() => void rollbackDws()} disabled={dwsBusy}>
-                <RotateCcw size={12} strokeWidth={1.8} />
-                回滚上一版
-              </button>
+              {dwsVersion?.installed ? (
+                <>
+                  <button className="button small primary" type="button" onClick={() => void upgradeDws()} disabled={dwsBusy || !dwsVersion.updateAvailable || !dwsVersion.upgradeSupported}>
+                    升级 DWS
+                  </button>
+                  <button className="button small ghost" type="button" onClick={() => void rollbackDws()} disabled={dwsBusy || !dwsVersion.rollbackAvailable}>
+                    <RotateCcw size={12} strokeWidth={1.8} />
+                    回滚上一版
+                  </button>
+                </>
+              ) : null}
             </div>
             {dwsResult ? (
               <div className="runtime-result">
@@ -528,7 +556,9 @@ export function Tools({ api }: { api: TwinApi }) {
         {parsed ? (
           docText ? (
             <div className="markdown-body tool-result">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{docText}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+                a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" onClick={(event) => externalLink(event, toast)}>{children}</a>,
+              }}>{docText}</ReactMarkdown>
             </div>
           ) : (
             <pre className="tool-json tool-result">{JSON.stringify(parsed, null, 2)}</pre>
@@ -554,7 +584,7 @@ export function Tools({ api }: { api: TwinApi }) {
               <div className="tool-row" key={`${item.filename}-${item.at}`}>
                 <span className="tool-row-name">{item.filename}</span>
                 <span className="tool-row-meta">
-                  <a href={api.mediaUrl(item.filename)} target="_blank" rel="noreferrer">
+                  <a {...mediaLink(api, item.filename, toast)}>
                     打开
                   </a>
                   <button className="link-button" type="button" onClick={() => removeDownload(item.filename)}>

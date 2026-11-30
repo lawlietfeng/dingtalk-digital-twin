@@ -1,3 +1,4 @@
+import { useConfirm } from '../hooks/useConfirm';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { ChevronDown, Focus, Maximize2, MessageCircle, PanelRightOpen, RefreshCw, Search, Sparkles, UserRound } from 'lucide-react';
 import type { TwinData } from '../hooks/useTwin';
@@ -128,6 +129,7 @@ function RelationshipColumn({
 }
 
 export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
+  const confirm = useConfirm();
   const toast = useToast();
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
   const [loading, setLoading] = useState(true);
@@ -459,7 +461,7 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
 
   async function deleteSelectedNode() {
     if (!selected) return;
-    if (!window.confirm(`确认删除 ${selected.label} 及其关系？该操作不可撤销。`)) return;
+    if (!await confirm(`确认删除 ${selected.label} 及其关系？该操作不可撤销。`)) return;
     try {
       await api.deleteMemoryNode(selected.id);
       setSelected(null);

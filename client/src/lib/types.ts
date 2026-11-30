@@ -78,6 +78,22 @@ export interface TaskMessage {
   is_self: boolean;
   is_trigger: boolean;
   via_ai: boolean;
+  learning_choice: LearningChoice;
+  can_use_as_style: boolean;
+}
+
+export type LearningChoice = 'default' | 'excluded' | 'style_sample';
+
+export interface LearningImpact {
+  profile_needs_review: boolean;
+  global_needs_review: boolean;
+  memories: {
+    candidate_id: string;
+    edge_id: string | null;
+    from: string;
+    to: string;
+    relation: string;
+  }[];
 }
 
 export interface TaskMessagePage {
@@ -304,6 +320,8 @@ export interface ConversationProfile {
   batch_count?: number;
   coverage?: string;
   model?: string;
+  learning_message_ids?: string[] | null;
+  learning_review_required?: boolean;
 }
 
 export interface PersonaBundle {
@@ -474,6 +492,10 @@ export interface LoginResult {
 }
 
 export interface DwsVersionInfo {
+  installed: boolean;
+  rollbackAvailable: boolean;
+  upgradeSupported: boolean;
+  maintenanceHint: string;
   current: string;
   latest: string;
   updateAvailable: boolean;

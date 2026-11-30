@@ -15,6 +15,7 @@ const SYSTEM_SENDER_KEYWORDS: &[&str] = &[
 /// 一条待判定消息的最小信息，避免噪音判定耦合到 DWS 事件结构。
 pub struct NoiseInput<'a> {
     pub sender: &'a str,
+    pub sender_id: Option<&'a str>,
     pub content: &'a str,
     pub ai_sent: bool,
     pub conversation_id: &'a str,
@@ -22,9 +23,40 @@ pub struct NoiseInput<'a> {
 
 /// 噪音判定所需的策略。
 pub struct NoisePolicy<'a> {
-    pub my_name: &'a str,
+    pub owner: &'a MessageOwner,
     pub keywords: &'a [String],
     pub ignored_conversations: &'a HashSet<String>,
+}
+
+#[derive(Default)]
+pub struct MessageOwner {
+    pub name: String,
+    pub open_id: Option<String>,
+}
+
+impl MessageOwner {
+    pub fn matches_sender(&self, sender: &str, sender_id: Option<&str>) -> bool {
+        match (
+            self.open_id.as_deref(),
+            sender_id.filter(|id| !id.is_empty()),
+        ) {
+            (Some(owner_id), Some(sender_id)) => sender_id == owner_id,
+            _ => !self.name.is_empty() && sender.trim() == self.name,
+        }
+    }
+}
+
+/// 实时事件和聊天历史使用不同的发送人字段。
+pub fn sender_open_id(message: &Value) -> Option<&str> {
+    [
+        "sender_open_dingtalk_id",
+        "senderOpenDingtalkId",
+        "senderId",
+    ]
+    .into_iter()
+    .filter_map(|key| message.get(key).and_then(Value::as_str))
+    .map(str::trim)
+    .find(|id| !id.is_empty() && *id != "unknown")
 }
 
 /// 只有明确的真值才算 AI/DWS 发送，缺失、null、false 都不是。
@@ -56,7 +88,7 @@ pub fn noise_reason(input: &NoiseInput<'_>, policy: &NoisePolicy<'_>) -> Option<
     if content.is_empty() {
         return Some("empty_content".to_string());
     }
-    if !policy.my_name.is_empty() && sender == policy.my_name {
+    if policy.owner.matches_sender(sender, input.sender_id) {
         return Some("self_message".to_string());
     }
     if input.ai_sent {
@@ -80,12 +112,12 @@ mod tests {
     use serde_json::json;
 
     fn policy<'a>(
-        my_name: &'a str,
+        owner: &'a MessageOwner,
         keywords: &'a [String],
         ignored: &'a HashSet<String>,
     ) -> NoisePolicy<'a> {
         NoisePolicy {
-            my_name,
+            owner,
             keywords,
             ignored_conversations: ignored,
         }
@@ -95,10 +127,15 @@ mod tests {
     fn filters_self_and_system_messages() {
         let ignored = HashSet::new();
         let keywords = Vec::new();
-        let policy = policy("Lawliet 林锋", &keywords, &ignored);
+        let owner = MessageOwner {
+            name: "Lawliet 林锋".to_string(),
+            ..Default::default()
+        };
+        let policy = policy(&owner, &keywords, &ignored);
 
         let input = NoiseInput {
             sender: "Lawliet 林锋",
+            sender_id: None,
             content: "hi",
             ai_sent: false,
             conversation_id: "c1",
@@ -110,6 +147,7 @@ mod tests {
 
         let input = NoiseInput {
             sender: "钉钉管理助手",
+            sender_id: None,
             content: "通知",
             ai_sent: false,
             conversation_id: "c1",
@@ -118,6 +156,7 @@ mod tests {
 
         let input = NoiseInput {
             sender: "云效",
+            sender_id: None,
             content: "构建完成",
             ai_sent: false,
             conversation_id: "c1",
@@ -129,9 +168,14 @@ mod tests {
     fn keeps_real_people() {
         let ignored = HashSet::new();
         let keywords = Vec::new();
-        let policy = policy("Lawliet 林锋", &keywords, &ignored);
+        let owner = MessageOwner {
+            name: "Lawliet 林锋".to_string(),
+            ..Default::default()
+        };
+        let policy = policy(&owner, &keywords, &ignored);
         let input = NoiseInput {
             sender: "kira",
+            sender_id: None,
             content: "在吗",
             ai_sent: false,
             conversation_id: "c1",
@@ -144,9 +188,14 @@ mod tests {
         let mut ignored = HashSet::new();
         ignored.insert("c-ignored".to_string());
         let keywords = Vec::new();
-        let policy = policy("Lawliet 林锋", &keywords, &ignored);
+        let owner = MessageOwner {
+            name: "Lawliet 林锋".to_string(),
+            ..Default::default()
+        };
+        let policy = policy(&owner, &keywords, &ignored);
         let input = NoiseInput {
             sender: "kira",
+            sender_id: None,
             content: "在吗",
             ai_sent: false,
             conversation_id: "c-ignored",
@@ -157,11 +206,27 @@ mod tests {
         );
         let input = NoiseInput {
             sender: "kira",
+            sender_id: None,
             content: "在吗",
             ai_sent: false,
             conversation_id: "c-other",
         };
         assert_eq!(noise_reason(&input, &policy), None);
+    }
+
+    #[test]
+    fn identifies_owner_by_id_when_display_name_changes() {
+        let owner = MessageOwner {
+            name: "显示名".to_string(),
+            open_id: Some("owner-id".to_string()),
+        };
+        assert!(owner.matches_sender("企业花名", Some("owner-id")));
+        assert!(!owner.matches_sender("显示名", Some("other-id")));
+        assert!(owner.matches_sender("显示名", None));
+        let live = json!({"sender_open_dingtalk_id": "owner-id"});
+        let history = json!({"sender_open_dingtalk_id": null, "senderId": "owner-id"});
+        assert!(owner.matches_sender("企业花名", sender_open_id(&live)));
+        assert!(owner.matches_sender("企业花名", sender_open_id(&history)));
     }
 
     #[test]

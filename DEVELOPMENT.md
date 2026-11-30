@@ -36,9 +36,9 @@
 - 密码短语加密备份、列表、恢复和手动删除
 - 从聊天学习记忆候选、确认、忽略、关系/上下文/路径查询、Q1-Q10 查询、冲突处理和手动删除
 - 30 分钟限时完全访问授权和撤销
-- Tauri CSP 已收紧，安装令牌使用 DPAPI 保护
+- Tauri CSP 已收紧，安装令牌在 Windows 使用 DPAPI、macOS 使用 `0600` 文件权限保护
 - Agent 只读工具网关：任务级令牌、9 个只读工具、写工具拒绝
-- Tauri 桌面端 sidecar 启动和 NSIS 安装包
+- Tauri 桌面端 sidecar 启动、Windows NSIS 安装包和 macOS DMG
 
 当前限制：
 
@@ -49,7 +49,7 @@
 - 写工具统一回读和幂等仍待补
 - 日程、待办真实写入暂缓（主人决定，不作为当前阻塞）
 - 加密备份已实现；换机恢复已由主人验收
-- `twin-service/main.rs` 约 7600 行，模块拆分待做
+- `twin-service/main.rs` 约 12018 行，模块拆分待做
 - 主题 JSON、代码签名、自动更新尚未实现
 
 ## 环境
@@ -57,7 +57,7 @@
 - Rust stable / MSVC
 - Visual Studio Build Tools
 - Node.js
-- DWS CLI `v1.0.70`
+- DWS CLI：Windows 验证环境 `v1.0.70`；macOS 本机 npm 安装 `v1.0.66`，待升级
 - Codex CLI `0.171.0-alpha.13`
 
 检查：

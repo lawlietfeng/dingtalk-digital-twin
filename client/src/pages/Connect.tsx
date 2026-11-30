@@ -65,7 +65,7 @@ export function Connect({ initial, error, onConnect }: ConnectProps) {
           <summary>服务端还没启动？</summary>
           <p>在项目目录运行：</p>
           <code>
-            cargo run -p twin-service -- --bind 127.0.0.1:38080 --token dev-token --dws-bin "C:\Users\Administrator\AppData\Roaming\npm\node_modules\dingtalk-workspace-cli\vendor\dws.exe"
+            cargo run -p twin-service -- --bind 127.0.0.1:38080 --token dev-token
           </code>
           <p>首次使用需要先完成钉钉授权：</p>
           <code>dws auth login --device</code>

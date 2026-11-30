@@ -3083,6 +3083,22 @@ html[data-theme="dark"] .button.primary {
   margin-bottom: 0;
 }
 
+.conversation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.conversation-learning-select {
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink-soft);
+  background: var(--surface-card);
+  font-size: var(--text-xs);
+}
+
 .conversation-head .badge {
   font-size: var(--text-xs);
   font-weight: 500;

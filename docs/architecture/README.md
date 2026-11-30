@@ -41,7 +41,7 @@
 服务端：Rust / Axum
 图数据库：Grafeo
 Agent：Codex 0.171.0-alpha.13
-DWS：本机安装的 DWS CLI v1.0.70
+DWS：Windows 验证环境 v1.0.70；macOS 本机 npm 安装 v1.0.66，待升级
 存储：JSON 文件 + Grafeo 内存图 + 本地媒体 / 工作区
 桌面端：Tauri sidecar 启动 twin-service
 ```
@@ -56,7 +56,7 @@ DWS：本机安装的 DWS CLI v1.0.70
 - 风险引擎、模型配置、人设、会话关系图
 - 文档、钉盘、AI 表格基础工具
 - 六个客户端页面、浅色 / 深色主题
-- 备份导出、托盘提醒、开机自启、NSIS 安装包
+- 备份导出、托盘提醒、开机自启、Windows NSIS 和 macOS DMG
 - 多企业账号单活切换和账号级数据隔离
 - 工具页 DWS 版本检查、升级、烟测和回滚
 - 日程、待办读取和基础写入

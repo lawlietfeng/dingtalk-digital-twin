@@ -1,3 +1,5 @@
+import { ConfirmProvider } from './components/Confirm';
+import { useConfirm } from './hooks/useConfirm';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { AppShell, type PageKey } from './components/AppShell';
@@ -36,12 +38,13 @@ function loadConnection(): Connection | null {
 export default function App() {
   return (
     <ToastProvider>
-      <Root />
+      <ConfirmProvider><Root /></ConfirmProvider>
     </ToastProvider>
   );
 }
 
 function Root() {
+  const confirm = useConfirm();
   const toast = useToast();
   const { theme, toggle } = useTheme();
   const [connection, setConnection] = useState<Connection | null>(loadConnection);
@@ -238,7 +241,7 @@ function Root() {
   async function deleteProfile(profile: string) {
     const target = profiles.find((item) => item.profile === profile);
     const name = target ? `${target.corpName} / ${target.userName}` : profile;
-    if (!window.confirm(`确认删除 ${name} 的本地数据？该操作不可撤销，但不会删除钉钉账号本身。`)) {
+    if (!await confirm(`确认删除 ${name} 的本地数据？该操作不可撤销，但不会删除钉钉账号本身。`)) {
       return;
     }
     setProfileBusy(true);
@@ -293,6 +296,7 @@ function Root() {
           onLogin={(device) => void loginProfile(device)}
           onDelete={(profile) => void deleteProfile(profile)}
           onRefresh={() => void refreshProfiles()}
+          onDwsInstalled={reloadBootstrap}
         />
       );
     }
@@ -308,7 +312,7 @@ function Root() {
     );
   }
 
-  if (data.error && !data.status) {
+  if (IS_TAURI && data.error && !data.status) {
     return (
       <ProfileSetup
         profiles={profiles}
@@ -318,6 +322,7 @@ function Root() {
         onLogin={(device) => void loginProfile(device)}
         onDelete={(profile) => void deleteProfile(profile)}
         onRefresh={() => void refreshProfiles()}
+        onDwsInstalled={reloadBootstrap}
       />
     );
   }

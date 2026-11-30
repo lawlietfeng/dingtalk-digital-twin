@@ -1,3 +1,5 @@
+import { saveJson } from '../lib/desktop';
+import { useConfirm } from '../hooks/useConfirm';
 import { useEffect, useMemo, useState } from 'react';
 import { BellOff, CheckCircle2, ClipboardCheck, HardDrive, KeyRound, ListChecks, ScrollText, Settings2, ShieldCheck, XCircle } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
@@ -17,17 +19,8 @@ interface AuditProps {
   onRefresh: () => void;
 }
 
-function download(name: string, content: string, type = 'application/json') {
-  const blob = new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
 export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditProps) {
+  const confirm = useConfirm();
   const toast = useToast();
   const events = useMemo(() => data.events.slice(0, 12), [data.events]);
   const completed = data.tasks.filter((task) => task.state === 'completed').length;
@@ -43,6 +36,7 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
   const [backupPassphrase, setBackupPassphrase] = useState('');
   const [backups, setBackups] = useState<BackupInfo[]>([]);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
   const [noiseRules, setNoiseRules] = useState<NoiseRule[]>([]);
 
   useEffect(() => {
@@ -105,7 +99,7 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
       toast('请输入备份密码。');
       return;
     }
-    if (!window.confirm(`确认用 ${fileName} 整体替换当前账号数据？恢复前会自动生成当前快照。`)) return;
+    if (!await confirm(`确认用 ${fileName} 整体替换当前账号数据？恢复前会自动生成当前快照。`)) return;
     setBackupBusy(true);
     try {
       await api.restoreBackup(fileName, backupPassphrase);
@@ -119,7 +113,7 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
   }
 
   async function deleteEncryptedBackup(fileName: string) {
-    if (!window.confirm(`确认手动删除 ${fileName}？删除后不可恢复。`)) return;
+    if (!await confirm(`确认手动删除 ${fileName}？删除后不可恢复。`)) return;
     setBackupBusy(true);
     try {
       await api.deleteBackup(fileName);
@@ -185,21 +179,30 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
     }
   }
 
-  function exportAll() {
-    download(
-      `lawliet-export-${Date.now()}.json`,
-      JSON.stringify({ exportedAt: new Date().toISOString(), tasks: data.tasks, events: data.events, memory: data.memory }, null, 2),
-    );
-    toast('已导出任务、事件和记忆统计。');
+  async function exportAll() {
+    setExportBusy(true);
+    try {
+      const path = await saveJson(`lawliet-export-${Date.now()}.json`, {
+        exportedAt: new Date().toISOString(), tasks: data.tasks, events: data.events, memory: data.memory,
+      });
+      toast(path ? `已导出到 ${path}` : '已取消导出。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExportBusy(false);
+    }
   }
 
   async function backup() {
+    setExportBusy(true);
     try {
       const bundle = await api.backup();
-      download(`lawliet-backup-${Date.now()}.json`, JSON.stringify(bundle, null, 2));
-      toast('已导出完整本地备份。');
+      const path = await saveJson(`lawliet-backup-${Date.now()}.json`, bundle);
+      toast(path ? `备份已保存到 ${path}` : '已取消导出备份。');
     } catch (error) {
-      toast(error instanceof Error ? error.message : '备份失败');
+      toast(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExportBusy(false);
     }
   }
 
@@ -249,7 +252,7 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
         <section className="panel stagger-in">
           <div className="panel-header">
             <div className="panel-title"><ScrollText size={15} strokeWidth={1.8} /><h2>操作记录</h2></div>
-            <button className="text-link icon-text-link" type="button" onClick={exportAll}>导出</button>
+            <button className="text-link icon-text-link" type="button" onClick={exportAll} disabled={exportBusy}>导出</button>
           </div>
           <div className="table-wrap">
             <table className="table">
@@ -313,7 +316,7 @@ export function Audit({ data, connection, api, onDisconnect, onRefresh }: AuditP
           </div>
           <div className="detail-actions">
             <button className="button small" type="button" onClick={() => { onRefresh(); toast('已刷新本地数据。'); }}>刷新数据</button>
-            <button className="button small" type="button" onClick={backup}>导出明文备份</button>
+            <button className="button small" type="button" onClick={backup} disabled={exportBusy}>导出明文备份</button>
             <button className="button small" type="button" onClick={cleanupNoise}>清理噪音任务</button>
           </div>
           <div className="backup-box">

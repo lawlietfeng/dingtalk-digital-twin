@@ -1,3 +1,5 @@
+import { externalLink, mediaLink } from '../lib/desktop';
+import { useConfirm } from '../hooks/useConfirm';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
@@ -31,7 +33,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
-import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type Observation, type RiskLevel, type Task, type TaskMessage, type TaskState } from '../lib/types';
+import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type LearningChoice, type LearningImpact, type Observation, type RiskLevel, type Task, type TaskMessage, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
 import { useToast } from '../hooks/toastContext';
 
@@ -127,6 +129,8 @@ function mergeTaskMessages(incoming: TaskMessage[], previous: TaskMessage[]): Ta
 }
 
 function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Task; refreshKey: number }) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const conversationId =
     typeof task.metadata?.conversation_id === 'string' ? task.metadata.conversation_id : '';
   const messageCount = Number(task.metadata?.message_count ?? 0);
@@ -136,10 +140,55 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
   const [hasMore, setHasMore] = useState(false);
   const [cached, setCached] = useState(false);
   const [warning, setWarning] = useState('');
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const [learningBusy, setLearningBusy] = useState(false);
+  const [impact, setImpact] = useState<LearningImpact | null>(null);
+  const [showImpact, setShowImpact] = useState(false);
   const nextToken = useRef<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const pendingScroll = useRef<'bottom' | { height: number; top: number } | null>(null);
   const requestSeq = useRef(0);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    let active = true;
+    void api.taskLearningImpact(task.task_id).then((value) => {
+      if (active) setImpact(value);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [api, conversationId, task.task_id]);
+
+  async function setLearning(ids: string[], choice: LearningChoice) {
+    setLearningBusy(true);
+    try {
+      const result = await api.setTaskMessageLearning(task.task_id, ids, choice);
+      const changed = new Set(ids);
+      setMessages((previous) => previous.map((message) =>
+        changed.has(message.message_id) ? { ...message, learning_choice: choice } : message));
+      setImpact(result);
+      setSelection(null);
+      toast(choice === 'excluded' ? `已排除 ${ids.length} 条消息` : choice === 'style_sample' ? '已加入语气样本' : '已恢复默认设置');
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : '学习设置保存失败');
+    } finally {
+      setLearningBusy(false);
+    }
+  }
+
+  async function withdrawMemory(memory: LearningImpact['memories'][number]) {
+    if (memory.edge_id && !await confirm(`撤销记忆「${memory.from} → ${memory.to}」？`)) return;
+    setLearningBusy(true);
+    try {
+      if (memory.edge_id) await api.deleteMemoryEdge(memory.edge_id);
+      else await api.rejectMemoryCandidate(memory.candidate_id);
+      setImpact(await api.taskLearningImpact(task.task_id));
+      toast(memory.edge_id ? '已撤销记忆' : '已忽略记忆候选');
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : '记忆更新失败');
+    } finally {
+      setLearningBusy(false);
+    }
+  }
 
   const load = useCallback(
     async (mode: 'replace' | 'more', force = false) => {
@@ -219,10 +268,21 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
           {messages.length > 0 ? <span className="badge neutral">{messages.length} 条</span> : null}
           {cached ? <span className="badge neutral">本地缓存</span> : null}
         </h3>
+        <div className="conversation-actions">
+        {selection ? (
+          <>
+            <button className="button small" type="button" disabled={!selection.length || learningBusy || loading}
+              onClick={() => void setLearning(selection, 'excluded')}>排除所选（{selection.length}）</button>
+            <button className="button small ghost" type="button" disabled={learningBusy} onClick={() => setSelection(null)}>取消</button>
+          </>
+        ) : (
+          <button className="button small ghost" type="button" disabled={!messages.length || learningBusy || loading}
+            onClick={() => setSelection([])}>批量标记</button>
+        )}
         <button
           className="button small ghost"
           type="button"
-          disabled={loading}
+          disabled={loading || learningBusy}
           onClick={() => void load('replace', true)}
           aria-label="刷新聊天记录"
           title="刷新聊天记录"
@@ -230,8 +290,31 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
           <RefreshCw className={loading ? 'spin' : ''} size={13} strokeWidth={1.8} />
           刷新
         </button>
+        </div>
       </div>
 
+      {impact && (impact.profile_needs_review || impact.global_needs_review || impact.memories.length > 0) ? (
+        <div className="conversation-warning" role="status">
+          <CircleAlert size={13} strokeWidth={1.7} />
+          {(impact.profile_needs_review || impact.global_needs_review) ? (
+            <span>{impact.profile_needs_review ? '会话画像待重建' : ''}{impact.profile_needs_review && impact.global_needs_review ? ' · ' : ''}
+              {impact.global_needs_review ? '全局人设待检查' : ''}。在「记忆 → 人设」预览并更新。</span>
+          ) : null}
+          {impact.memories.length ? (
+            <button className="button small" type="button" aria-expanded={showImpact} onClick={() => setShowImpact(!showImpact)}>
+              受影响记忆（{impact.memories.length}）
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {showImpact && impact?.memories.map((memory) => (
+        <div className="conversation-warning" key={memory.candidate_id}>
+          <span>{memory.from} · {memory.relation} · {memory.to}</span>
+          <button className="button small" type="button" disabled={learningBusy} onClick={() => void withdrawMemory(memory)}>
+            {memory.edge_id ? '撤销记忆' : '忽略候选'}
+          </button>
+        </div>
+      ))}
       {error ? (
         <div className="conversation-error" role="status">
           <CircleAlert size={14} strokeWidth={1.8} />
@@ -280,10 +363,28 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
             key={message.message_id || `${message.sender}-${message.time}-${index}`}
           >
             <div className="conversation-meta">
+              {selection && message.message_id ? (
+                <input type="checkbox" aria-label={`选择消息 ${formatTime(message.time)}`} disabled={learningBusy}
+                  checked={selection.includes(message.message_id)} onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSelection((previous) => checked ? [...(previous ?? []), message.message_id] : previous?.filter((id) => id !== message.message_id) ?? []);
+                  }} />
+              ) : null}
               <span className="conversation-sender">{message.is_self ? '我' : message.sender || '未知'}</span>
               {message.via_ai ? <span className="badge blue" title="由数字分身发送">分身</span> : null}
               {message.is_trigger ? <span className="badge neutral">触发任务</span> : null}
               <time className="conversation-time">{formatTime(message.time)}</time>
+              {message.learning_choice === 'excluded' ? <span className="badge neutral">已排除</span> : null}
+              {message.learning_choice === 'style_sample' ? <span className="badge sage">语气样本</span> : null}
+              {!selection && message.message_id ? (
+                <select className="conversation-learning-select" aria-label="消息学习设置"
+                  value={message.learning_choice ?? 'default'} disabled={learningBusy || loading}
+                  onChange={(event) => void setLearning([message.message_id], event.target.value as LearningChoice)}>
+                  <option value="default">{message.via_ai ? '默认不学习' : '默认学习设置'}</option>
+                  <option value="excluded">不参与学习</option>
+                  {message.can_use_as_style ? <option value="style_sample">用作语气样本</option> : null}
+                </select>
+              ) : null}
             </div>
             <div className="conversation-bubble">
               {(message.display_text ?? message.text) ? (
@@ -298,9 +399,7 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
                     >
                       {image.file ? (
                         <a
-                          href={api.mediaUrl(image.file)}
-                          target="_blank"
-                          rel="noreferrer"
+                          {...mediaLink(api, image.file, toast)}
                           title={image.alt || '打开图片'}
                         >
                           <img
@@ -314,7 +413,7 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
                           <ImageOff size={14} strokeWidth={1.8} />
                           <span>图片加载失败</span>
                           {image.remote_url ? (
-                            <a href={image.remote_url} target="_blank" rel="noreferrer">
+                            <a href={image.remote_url} target="_blank" rel="noreferrer" onClick={(event) => externalLink(event, toast)}>
                               打开原图
                             </a>
                           ) : null}
@@ -730,7 +829,10 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 <div className="markdown-body">
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
-                    components={selectedConversation ? { img: () => null } : undefined}
+                    components={{
+                      ...(selectedConversation ? { img: () => null } : {}),
+                      a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer" onClick={(event) => externalLink(event, toast)}>{children}</a>,
+                    }}
                   >
                     {selected.objective || '未填写目标。'}
                   </ReactMarkdown>
@@ -802,9 +904,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   ) : (
                     <a
                       className="button small"
-                      href={api.mediaUrl(String(selected.metadata.media_path))}
-                      target="_blank"
-                      rel="noreferrer"
+                      {...mediaLink(api, String(selected.metadata.media_path), toast)}
                     >
                       <Paperclip size={13} strokeWidth={1.8} />
                       打开附件

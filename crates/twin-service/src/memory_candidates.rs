@@ -1,3 +1,4 @@
+use crate::persona::LearningSources;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,8 @@ pub struct MemoryCandidate {
     pub relation: String,
     pub confidence: f32,
     pub sources: Vec<String>,
+    #[serde(default)]
+    pub learning_sources: LearningSources,
     pub status: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -54,6 +57,7 @@ impl MemoryCandidateStore {
         relation: String,
         confidence: f32,
         sources: Vec<String>,
+        learning_sources: LearningSources,
     ) -> Result<MemoryCandidate, String> {
         let now = Utc::now();
         let candidate = MemoryCandidate {
@@ -63,6 +67,7 @@ impl MemoryCandidateStore {
             relation,
             confidence: confidence.clamp(0.0, 1.0),
             sources,
+            learning_sources,
             status: "pending".to_string(),
             created_at: now,
             updated_at: now,

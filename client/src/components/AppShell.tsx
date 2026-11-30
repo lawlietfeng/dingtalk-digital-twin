@@ -1,3 +1,4 @@
+import { commandShortcut, isMac, pageShortcut } from '../lib/desktop';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pause, Play, Search, Wifi, WifiOff } from 'lucide-react';
 import type { ProfileSummary } from '../lib/types';
@@ -74,13 +75,15 @@ export function AppShell({
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('.modal[aria-modal="true"]')) return;
+      if ((isMac ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setCommandOpen((open) => !open);
         return;
       }
-      if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-6]$/.test(event.key)) {
-        const target = NAV[Number(event.key) - 1];
+      const pageModifier = isMac ? event.metaKey && !event.altKey : event.altKey && !event.metaKey;
+      if (pageModifier && !event.ctrlKey && !event.shiftKey && /^Digit[1-6]$/.test(event.code)) {
+        const target = NAV[Number(event.code.slice(-1)) - 1];
         if (target) {
           event.preventDefault();
           onNavigate(target.key);
@@ -106,8 +109,8 @@ export function AppShell({
                 type="button"
                 aria-current={page === item.key ? 'page' : undefined}
                 aria-label={item.label}
-                aria-keyshortcuts={`Alt+${index + 1}`}
-                title={`${PAGE_META[item.key].title} · Alt ${index + 1}`}
+                aria-keyshortcuts={`${isMac ? 'Meta' : 'Alt'}+${index + 1}`}
+                title={`${PAGE_META[item.key].title} · ${pageShortcut(index + 1)}`}
                 onClick={() => onNavigate(item.key)}
               >
                 <span className="rail-icon">{item.icon}</span>
@@ -143,7 +146,7 @@ export function AppShell({
                 className="icon-btn command-icon-btn"
                 type="button"
                 aria-label="搜索或跳转"
-                title="搜索或跳转 (Ctrl K)"
+                title={`搜索或跳转 (${commandShortcut})`}
                 onClick={() => setCommandOpen(true)}
               >
                 <Search size={15} strokeWidth={1.8} />

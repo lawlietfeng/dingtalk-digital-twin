@@ -1,30 +1,31 @@
 import { commandShortcut, isMac, pageShortcut } from '../lib/desktop';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Inbox, Pause, Play, Search, Wifi, WifiOff } from 'lucide-react';
+import { Inbox, Pause, Play, Search, Settings2, Wifi, WifiOff } from 'lucide-react';
 import type { ProfileSummary } from '../lib/types';
 import { CommandPalette } from './CommandPalette';
-import { DashboardIcon, MemoryIcon, MoonIcon, SunIcon, TasksIcon, ToolsIcon } from './Icons';
+import { MemoryIcon, MoonIcon, SunIcon, TasksIcon } from './Icons';
 
 export type PageKey = 'dashboard' | 'inbox' | 'tasks' | 'memory' | 'automation' | 'agents' | 'audit' | 'tools';
 
 const PAGE_META: Record<PageKey, { eyebrow: string; title: string }> = {
   dashboard: { eyebrow: '今天', title: '今天' },
   inbox: { eyebrow: '消息与草稿', title: '收件箱' },
-  tasks: { eyebrow: '正式任务与执行', title: '任务' },
-  memory: { eyebrow: '表达与关系', title: '我的表达' },
-  automation: { eyebrow: '开关与执行', title: '自动化' },
+  tasks: { eyebrow: '建议与执行', title: '任务' },
+  memory: { eyebrow: '习惯与记录', title: '分身' },
+  automation: { eyebrow: '账号与能力', title: '设置' },
   agents: { eyebrow: '执行层', title: '智能体与权限' },
   audit: { eyebrow: '可追溯性', title: '审计与设置' },
   tools: { eyebrow: '工具与数据', title: '工具' },
 };
 
 const NAV: Array<{ key: PageKey; label: string; icon: ReactNode }> = [
-  { key: 'dashboard', label: '今天', icon: <DashboardIcon /> },
   { key: 'inbox', label: '收件箱', icon: <Inbox /> },
   { key: 'tasks', label: '任务', icon: <TasksIcon /> },
-  { key: 'memory', label: '我的表达', icon: <MemoryIcon /> },
-  { key: 'automation', label: '自动化', icon: <ToolsIcon /> },
+  { key: 'memory', label: '分身', icon: <MemoryIcon /> },
+  { key: 'automation', label: '设置', icon: <Settings2 /> },
 ];
+
+const SETTINGS_PAGES: PageKey[] = ['automation', 'agents', 'tools', 'audit'];
 
 interface AppShellProps {
   page: PageKey;
@@ -75,7 +76,8 @@ export function AppShell({
 }: AppShellProps) {
   const meta = PAGE_META[page];
   const active = profiles.find((profile) => profile.profile === activeProfile) ?? profiles.find((profile) => profile.active);
-  const activeNav = NAV.find((item) => item.key === page) ?? NAV[0];
+  const activeNavKey = SETTINGS_PAGES.includes(page) ? 'automation' : page;
+  const activeNav = NAV.find((item) => item.key === activeNavKey) ?? NAV[0];
   const [commandOpen, setCommandOpen] = useState(false);
 
   useEffect(() => {
@@ -110,9 +112,9 @@ export function AppShell({
             {NAV.map((item, index) => (
               <button
                 key={item.key}
-                className={`rail-button${page === item.key ? ' active' : ''}`}
+                className={`rail-button${(page === item.key || (item.key === 'automation' && SETTINGS_PAGES.includes(page))) ? ' active' : ''}`}
                 type="button"
-                aria-current={page === item.key ? 'page' : undefined}
+                aria-current={(page === item.key || (item.key === 'automation' && SETTINGS_PAGES.includes(page))) ? 'page' : undefined}
                 aria-label={item.label}
                 aria-keyshortcuts={`${isMac ? 'Meta' : 'Alt'}+${index + 1}`}
                 title={`${PAGE_META[item.key].title} · ${pageShortcut(index + 1)}`}
@@ -156,14 +158,15 @@ export function AppShell({
               >
                 <Search size={15} strokeWidth={1.8} />
               </button>
-              <span className={`badge ${autoReplyEnabled ? 'sage' : 'neutral'}`}>
-                自动回复 {autoReplyEnabled ? '开启' : '关闭'}
-              </span>
-              {autoReplyEnabled ? (
-                <span className={`badge ${groupAutoReplyEnabled ? 'sage' : 'neutral'}`}>
-                  群聊 {groupAutoReplyEnabled ? '开启' : '关闭'}
-                </span>
-              ) : null}
+              <button
+                className={`badge ${autoReplyEnabled ? 'sage' : 'neutral'}`}
+                type="button"
+                onClick={() => onNavigate('automation')}
+                title="打开运行模式设置"
+              >
+                {autoReplyEnabled ? '自动回复' : '草稿模式'}
+              </button>
+              {autoReplyEnabled && groupAutoReplyEnabled ? <span className="badge sage">群聊开启</span> : null}
               <button
                 className={`status-chip${!live ? ' offline' : paused ? ' paused' : ''}`}
                 type="button"
@@ -248,12 +251,6 @@ export function AppShell({
           </header>
 
           <main className={`main page-${page}`}>
-            {page !== 'tasks' && page !== 'memory' ? (
-              <header className="page-head">
-                <h1>{meta.title}</h1>
-                <span className="eyebrow">{meta.eyebrow}</span>
-              </header>
-            ) : null}
             {children}
           </main>
         </div>

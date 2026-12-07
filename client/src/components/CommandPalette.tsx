@@ -1,8 +1,8 @@
 import { commandShortcut, pageShortcut } from '../lib/desktop';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Moon, Pause, Play, Search, Sun } from 'lucide-react';
+import { Moon, Pause, Play, Search, Settings2, Sun } from 'lucide-react';
 import type { PageKey } from './AppShell';
-import { DashboardIcon, MemoryIcon, TasksIcon, ToolsIcon } from './Icons';
+import { MemoryIcon, TasksIcon } from './Icons';
 import { Inbox } from 'lucide-react';
 
 interface CommandPaletteProps {
@@ -37,11 +37,10 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const items: CommandItem[] = useMemo(() => [
-    { id: 'dashboard', group: '导航', label: '今天', hint: '待你处理与今日概览', shortcut: pageShortcut(1), icon: <DashboardIcon />, run: () => onNavigate('dashboard') },
-    { id: 'inbox', group: '导航', label: '收件箱', hint: '消息、草稿、跟进与观察', shortcut: pageShortcut(2), icon: <Inbox />, run: () => onNavigate('inbox') },
-    { id: 'tasks', group: '导航', label: '任务', hint: '正式任务、计划与执行', shortcut: pageShortcut(3), icon: <TasksIcon />, run: () => onNavigate('tasks') },
-    { id: 'memory', group: '导航', label: '我的表达', hint: '人设、关系与校准', shortcut: pageShortcut(4), icon: <MemoryIcon />, run: () => onNavigate('memory') },
-    { id: 'automation', group: '导航', label: '自动化', hint: '自动回复、模型、工具与审计', shortcut: pageShortcut(5), icon: <ToolsIcon />, run: () => onNavigate('automation') },
+    { id: 'inbox', group: '导航', label: '收件箱', hint: '消息、草稿、跟进与观察', shortcut: pageShortcut(1), icon: <Inbox />, run: () => onNavigate('inbox') },
+    { id: 'tasks', group: '导航', label: '任务', hint: '建议、计划与执行', shortcut: pageShortcut(2), icon: <TasksIcon />, run: () => onNavigate('tasks') },
+    { id: 'memory', group: '导航', label: '分身', hint: '习惯、纠正与学习记录', shortcut: pageShortcut(3), icon: <MemoryIcon />, run: () => onNavigate('memory') },
+    { id: 'automation', group: '导航', label: '设置', hint: '自动回复、模型、工具与审计', shortcut: pageShortcut(4), icon: <Settings2 />, run: () => onNavigate('automation') },
     {
       id: 'pause',
       group: '操作',

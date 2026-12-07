@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { TwinApi } from '../lib/api';
 import type { Task } from '../lib/types';
@@ -40,4 +40,18 @@ describe('TaskCenter', () => {
     expect(container.querySelector('.formal-task-row')).toHaveClass('state-awaiting_owner', 'active');
     expect(container.querySelector('.task-row')).not.toBeInTheDocument();
   });
+  it('默认收起工具和执行细节，按需展开计划', async () => {
+    const taskPlanApi = {
+      taskPlan: vi.fn().mockResolvedValue({ status: 'pending_confirmation', steps: [] }),
+    } as unknown as TwinApi;
+    render(<TaskCenter api={taskPlanApi} tasks={[task('formal', '正式任务 A', 'report')]} selectedId="formal" onSelect={vi.fn()} onRefresh={vi.fn()} />);
+
+    expect(screen.getByText('查看工具、步骤和证据')).toBeInTheDocument();
+    expect(taskPlanApi.taskPlan).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('查看工具、步骤和证据'));
+    await waitFor(() => expect(taskPlanApi.taskPlan).toHaveBeenCalled());
+    expect(screen.getByText('收起工具、步骤和证据')).toBeInTheDocument();
+  });
+
 });

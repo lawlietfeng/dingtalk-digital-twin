@@ -19,7 +19,8 @@ function renderPalette(overrides: Partial<React.ComponentProps<typeof CommandPal
 describe('CommandPalette', () => {
   it('展示页面和操作命令', () => {
     renderPalette();
-    expect(screen.getByRole('option', { name: /今天/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /收件箱/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /^分身/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /暂停分身/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /切换到深色主题/ })).toBeInTheDocument();
   });
@@ -43,7 +44,7 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(props.onNavigate).toHaveBeenCalledWith('inbox');
+    expect(props.onNavigate).toHaveBeenCalledWith('tasks');
   });
 
   it('Escape 关闭面板', () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { TwinApi } from '../lib/api';
 import type { Task } from '../lib/types';
@@ -262,6 +262,136 @@ describe('Tasks', () => {
     expect(screen.getAllByText('已回复').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: '发送并回读' })).toBeDisabled();
     expect(screen.getByText('旧草稿仅保留历史，不再允许发送。')).toBeInTheDocument();
+  });
+
+  it('发送修改后的回复后自动保存为当前对象学习样本', async () => {
+    const api = {
+      taskLearningImpact: vi.fn().mockResolvedValue({
+        profile_needs_review: false,
+        global_needs_review: false,
+        memories: [],
+      }),
+      taskMessages: vi.fn().mockResolvedValue({
+        conversation_id: 'conversation-1',
+        messages: [],
+        has_more: false,
+        next_page_token: null,
+        cached: false,
+        warning: null,
+      }),
+      reply: vi.fn().mockResolvedValue({
+        task: createTask({ state: 'awaiting_review' }),
+        message: null,
+        autoVerified: false,
+      }),
+      styleSamples: vi.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { sample_id: 'sample-new', conversation_id: 'conversation-1', text: '行，我看下' },
+        ]),
+      saveCalibrationSample: vi.fn().mockResolvedValue({ saved: true, style_sample_count: 1 }),
+      takeoverTask: vi.fn().mockResolvedValue({ task: createTask(), auto_reply_canceled: false }),
+      getPersona: vi.fn().mockResolvedValue({
+        global: {
+          name: '林锋',
+          tone: '短句',
+          principles: '先给结论',
+          boundaries: '不承诺',
+          signature: '',
+          style_rules: [],
+          avoid_phrases: [],
+        },
+        conversations: [],
+      }),
+      saveGlobalPersona: vi.fn().mockImplementation((value) => Promise.resolve(value)),
+      deleteStyleSample: vi.fn().mockResolvedValue({ removed: true }),
+    } as unknown as TwinApi;
+    const task = createTask({
+      metadata: {
+        conversation_id: 'conversation-1',
+        conversation_name: '客户群',
+        sender: '同事',
+        sender_open_dingtalk_id: 'user-1',
+        message_id: 'message-1',
+        message_count: 1,
+        last_message_time: '2026-11-30T08:00:00Z',
+        draft: '收到',
+        draft_status: 'ready',
+        draft_at: '2026-11-30T08:01:00Z',
+        draft_conversation_version: 1,
+        conversation_version: 1,
+      },
+    });
+
+    render(
+      <Tasks
+        api={api}
+        tasks={[task]}
+        selectedId="task-1"
+        onSelect={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(await screen.findByPlaceholderText('输入回复内容…'), {
+      target: { value: '行，我看下' },
+    });
+    const sendButton = screen.getByRole('button', { name: '发送并回读' });
+    await waitFor(() => expect(sendButton).toBeEnabled());
+    fireEvent.click(sendButton);
+    await waitFor(() => expect(api.reply).toHaveBeenCalledWith('task-1', '行，我看下'));
+
+    expect(await screen.findByText(/已记住这次修改/)).toBeInTheDocument();
+    expect(api.saveCalibrationSample).toHaveBeenCalledWith('行，我看下', 'conversation-1');
+
+    fireEvent.click(screen.getByRole('button', { name: '设为全局' }));
+    expect(await screen.findByText('保存为全局规则')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('输入一条全局表达规则'), {
+      target: { value: '少用“收到”作为确认。' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认保存' }));
+
+    expect(api.saveGlobalPersona).toHaveBeenCalledWith(expect.objectContaining({
+      style_rules: ['少用“收到”作为确认。'],
+    }));
+  });
+
+  it('按需生成两个备选说法并可替换主草稿', async () => {
+    const api = {
+      taskLearningImpact: vi.fn().mockResolvedValue({
+        profile_needs_review: false,
+        global_needs_review: false,
+        memories: [],
+      }),
+      taskMessages: vi.fn().mockResolvedValue({
+        conversation_id: 'conversation-1',
+        messages: [],
+        has_more: false,
+        next_page_token: null,
+        cached: false,
+        warning: null,
+      }),
+      takeoverTask: vi.fn().mockResolvedValue({ task: createTask(), auto_reply_canceled: false }),
+      draftReply: vi.fn()
+        .mockResolvedValueOnce({ draft: '行，我看下', model: 'test', contextMessages: 1, styleSamples: 1, target: '同事', relationshipContext: 'global' })
+        .mockResolvedValueOnce({ draft: '可以，我确认后回你', model: 'test', contextMessages: 1, styleSamples: 1, target: '同事', relationshipContext: 'global' }),
+    } as unknown as TwinApi;
+
+    render(
+      <Tasks
+        api={api}
+        tasks={[createTask()]}
+        selectedId="task-1"
+        onSelect={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '换一种说法 · 2 个备选' }));
+    await waitFor(() => expect(api.draftReply).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole('button', { name: '行，我看下' }));
+
+    expect(screen.getByPlaceholderText('输入回复内容…')).toHaveValue('行，我看下');
   });
 
 });

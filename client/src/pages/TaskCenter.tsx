@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { Ban, Check, ClipboardCheck, Play, Plus, Search, ShieldCheck, X } from 'lucide-react';
+import { Ban, Check, ClipboardCheck, Play, Plus, Search, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { TwinApi } from '../lib/api';
 import type { Task, TaskState } from '../lib/types';
 import { TASK_STATE_LABEL } from '../lib/types';
@@ -66,6 +66,7 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
   const [sandbox, setSandbox] = useState<'read_only' | 'workspace_write' | 'danger_full_access'>('workspace_write');
   const [dangerOpen, setDangerOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const stored = Number(window.localStorage.getItem(TASK_SIDEBAR_KEY));
     return Number.isFinite(stored) && stored > 0 ? clampTaskSidebar(stored) : TASK_SIDEBAR_DEFAULT;
@@ -93,6 +94,7 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
 
   useEffect(() => {
     setExecutePrompt(selected?.objective ?? '');
+    setShowAdvanced(false);
   }, [selected?.task_id, selected?.objective]);
 
   function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
@@ -241,35 +243,46 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
                   <h3>目标</h3>
                   <div className="markdown-body">{selected.objective || '未填写目标。'}</div>
                 </div>
-                <TaskPlanPanel api={api} task={selected} allTasks={formalTasks} onRefresh={onRefresh} />
-                {selected.state !== 'completed' && selected.state !== 'canceled' ? (
-                  <div className="detail-block detail-agent-block">
-                    <h3><Play size={15} strokeWidth={1.8} /> 交给 Agent 执行</h3>
-                    <textarea className="field-area" rows={4} value={executePrompt} onChange={(event) => setExecutePrompt(event.target.value)} />
-                    <div className="field-row">
-                      <label className="field-label">
-                        沙箱
-                        <select
-                          className="field-select"
-                          value={sandbox}
-                          onChange={(event) => {
-                            const value = event.target.value as typeof sandbox;
-                            if (value === 'danger_full_access') setDangerOpen(true);
-                            else setSandbox(value);
-                          }}
-                        >
-                          <option value="read_only">只读</option>
-                          <option value="workspace_write">隔离工作区</option>
-                          <option value="danger_full_access">完全访问（高级）</option>
-                        </select>
-                      </label>
-                    </div>
-                    <div className="detail-actions">
-                      <button className="button primary" type="button" disabled={busy || !executePrompt.trim()} onClick={() => void execute()}>
-                        <Play size={14} strokeWidth={2} /> 开始执行
-                      </button>
-                    </div>
-                  </div>
+                <div className="detail-block task-decision-summary">
+                  <h3><Sparkles size={14} strokeWidth={1.8} /> 分身建议</h3>
+                  <p>先确认目标、边界和执行方式；实际工具、步骤、参数和证据默认收起。</p>
+                  <button className="text-link" type="button" onClick={() => setShowAdvanced((value) => !value)}>
+                    {showAdvanced ? '收起工具、步骤和证据' : '查看工具、步骤和证据'}
+                  </button>
+                </div>
+                {showAdvanced ? (
+                  <>
+                    <TaskPlanPanel api={api} task={selected} allTasks={formalTasks} onRefresh={onRefresh} />
+                    {selected.state !== 'completed' && selected.state !== 'canceled' ? (
+                      <div className="detail-block detail-agent-block">
+                        <h3><Play size={15} strokeWidth={1.8} /> 交给 Agent 执行</h3>
+                        <textarea className="field-area" rows={4} value={executePrompt} onChange={(event) => setExecutePrompt(event.target.value)} />
+                        <div className="field-row">
+                          <label className="field-label">
+                            沙箱
+                            <select
+                              className="field-select"
+                              value={sandbox}
+                              onChange={(event) => {
+                                const value = event.target.value as typeof sandbox;
+                                if (value === 'danger_full_access') setDangerOpen(true);
+                                else setSandbox(value);
+                              }}
+                            >
+                              <option value="read_only">只读</option>
+                              <option value="workspace_write">隔离工作区</option>
+                              <option value="danger_full_access">完全访问（高级）</option>
+                            </select>
+                          </label>
+                        </div>
+                        <div className="detail-actions">
+                          <button className="button primary" type="button" disabled={busy || !executePrompt.trim()} onClick={() => void execute()}>
+                            <Play size={14} strokeWidth={2} /> 开始执行
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
                 ) : null}
               </div>
               <div className="detail-bottom-stack">

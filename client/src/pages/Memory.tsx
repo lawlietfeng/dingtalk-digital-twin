@@ -1,6 +1,6 @@
 import { useConfirm } from '../hooks/useConfirm';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronDown, Focus, Maximize2, MessageCircle, PanelRightOpen, RefreshCw, Search, Sparkles, UserRound } from 'lucide-react';
+import { ChevronDown, Focus, Maximize2, MessageCircle, PanelRightOpen, RefreshCw, Search, Sparkles } from 'lucide-react';
 import type { TwinData } from '../hooks/useTwin';
 import type { TwinApi } from '../lib/api';
 import type {
@@ -15,6 +15,7 @@ import type {
 import { useToast } from '../hooks/toastContext';
 import type { GraphActions } from '../components/GraphCanvas';
 import { PersonaPanel } from './PersonaPanel';
+import { TwinOverview } from './TwinOverview';
 
 const GraphCanvas = lazy(async () => {
   const module = await import('../components/GraphCanvas');
@@ -35,6 +36,7 @@ interface MemoryProps {
   api: TwinApi;
   theme: 'light' | 'dark';
   onRefresh: () => void;
+  onOpenSettings: () => void;
 }
 
 function recency(node: MemoryNode): number {
@@ -128,7 +130,7 @@ function RelationshipColumn({
   );
 }
 
-export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
+export function Memory({ data, api, theme, onRefresh, onOpenSettings }: MemoryProps) {
   const confirm = useConfirm();
   const toast = useToast();
   const [graph, setGraph] = useState<MemoryGraph | null>(null);
@@ -142,7 +144,7 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
   const [peopleOpen, setPeopleOpen] = useState(true);
   const [groupsOpen, setGroupsOpen] = useState(true);
   const [openRailSection, setOpenRailSection] = useState<'relationships' | 'candidates' | 'conflicts' | 'recent' | null>('relationships');
-  const [view, setView] = useState<'graph' | 'persona'>('graph');
+  const [view, setView] = useState<'overview' | 'graph' | 'persona'>('overview');
   const [graphView, setGraphView] = useState<'owner' | 'all' | 'selected'>('owner');
   const [candidates, setCandidates] = useState<MemoryCandidate[]>([]);
   const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
@@ -528,7 +530,15 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
 
   return (
     <>
-      {view === 'persona' ? (
+      {view === 'overview' ? (
+        <TwinOverview
+          api={api}
+          nodes={nodes}
+          onOpenAdvanced={() => setView('persona')}
+          onOpenGraph={() => setView('graph')}
+          onOpenSettings={onOpenSettings}
+        />
+      ) : view === 'persona' ? (
         <div className="persona-view">
           <PersonaPanel
             api={api}
@@ -536,7 +546,7 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
             tasks={data.tasks}
             initialConversationId={typeof selected?.properties?.conversation_id === 'string' ? selected.properties.conversation_id : ''}
             onRefreshNodes={initialize}
-            onBack={() => setView('graph')}
+            onBack={() => setView('overview')}
           />
         </div>
       ) : (
@@ -721,9 +731,9 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
           </div>
 
           <div className="memory-tools">
-            <button className="button small" type="button" onClick={() => setView('persona')}>
-              <UserRound size={13} strokeWidth={1.8} />
-              人设
+            <button className="button small" type="button" onClick={() => setView('overview')}>
+              <Sparkles size={13} strokeWidth={1.8} />
+              分身总览
             </button>
             <button className="button small" type="button" onClick={() => void deepSearch()}>
               <Search size={13} strokeWidth={1.8} />

@@ -21,9 +21,9 @@ type AutomationTab = 'reply' | 'engine' | 'data' | 'audit';
 
 const TABS: Array<{ key: AutomationTab; label: string; icon: typeof Bot }> = [
   { key: 'reply', label: '自动回复', icon: MessageSquareReply },
-  { key: 'engine', label: '回复引擎', icon: Bot },
-  { key: 'data', label: '数据与工具', icon: Database },
-  { key: 'audit', label: '审计与设置', icon: ScrollText },
+  { key: 'engine', label: '模型', icon: Bot },
+  { key: 'data', label: '工具与权限', icon: Database },
+  { key: 'audit', label: '审计', icon: ScrollText },
 ];
 
 function formatSeconds(value: number): string {
@@ -235,7 +235,7 @@ export function Automation({ data, connection, api, onRefresh, onDisconnect }: A
   return (
     <div className="automation-page stagger-in">
       <div className="page-toolbar">
-        <div className="tabs" role="tablist" aria-label="自动化设置">
+        <div className="tabs" role="tablist" aria-label="设置">
           {TABS.map((item) => {
             const Icon = item.icon;
             return (

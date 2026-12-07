@@ -12,7 +12,6 @@ import {
   ChevronRight,
   CircleAlert,
   ClipboardCheck,
-  Eye,
   FileCheck2,
   ImageOff,
   Inbox,
@@ -31,7 +30,7 @@ import {
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
-import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type LearningChoice, type LearningImpact, type Observation, type RiskLevel, type Task, type TaskMessage, type TaskState } from '../lib/types';
+import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type GlobalPersona, type LearningChoice, type LearningImpact, type Observation, type RiskLevel, type Task, type TaskMessage, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
 import { FollowUpPanel } from './FollowUpPanel';
 import { useToast } from '../hooks/toastContext';
@@ -42,9 +41,12 @@ interface TasksProps {
   selectedId: string | null;
   onSelect: (taskId: string) => void;
   onRefresh: () => void;
+  learningCount?: number;
+  onOpenTasks?: () => void;
+  onOpenTwin?: () => void;
 }
 
-type Filter = 'all' | TaskState | 'observations';
+type Filter = 'all' | 'drafts' | TaskState | 'observations';
 
 interface ConversationDraft {
   content: string;
@@ -72,12 +74,10 @@ interface InboxConversation {
 }
 
 const FILTERS: Array<{ key: Filter; label: string; match: (conversation: InboxConversation) => boolean; icon: ReactNode }> = [
-  { key: 'all', label: '全部', match: () => true, icon: <Inbox size={13} strokeWidth={1.8} /> },
-  { key: 'awaiting_owner', label: '待你决定', match: (conversation) => conversation.state === 'awaiting_owner', icon: <CircleAlert size={13} strokeWidth={1.8} /> },
-  { key: 'running', label: '处理中', match: (conversation) => conversation.state === 'running' || conversation.state === 'queued', icon: <LoaderCircle size={13} strokeWidth={1.8} /> },
-  { key: 'awaiting_review', label: '待你验收', match: (conversation) => conversation.state === 'awaiting_review', icon: <ClipboardCheck size={13} strokeWidth={1.8} /> },
+  { key: 'awaiting_owner', label: '待回复', match: (conversation) => conversation.state === 'awaiting_owner', icon: <CircleAlert size={13} strokeWidth={1.8} /> },
+  { key: 'drafts', label: '有草稿', match: (conversation) => Boolean(conversation.draft), icon: <Sparkles size={13} strokeWidth={1.8} /> },
   { key: 'completed', label: '已处理', match: (conversation) => conversation.state === 'completed', icon: <CheckCircle2 size={13} strokeWidth={1.8} /> },
-  { key: 'observations', label: '群聊观察', match: () => false, icon: <Eye size={13} strokeWidth={1.8} /> },
+  { key: 'all', label: '全部', match: () => true, icon: <Inbox size={13} strokeWidth={1.8} /> },
 ];
 
 const TASK_SIDEBAR_KEY = 'lawliet-task-sidebar-width';
@@ -816,7 +816,7 @@ function ConversationThread({ api, task, refreshKey, draftStatus }: { api: TwinA
   );
 }
 
-export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProps) {
+export function Tasks({ api, tasks, selectedId, onSelect, onRefresh, learningCount = 0, onOpenTasks, onOpenTwin }: TasksProps) {
   const toast = useToast();
   const [filter, setFilter] = useState<Filter>('awaiting_owner');
   const [busy, setBusy] = useState(false);
@@ -826,8 +826,23 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   const [replyOpen, setReplyOpen] = useState(true);
   const [drafting, setDrafting] = useState(false);
   const [draftMeta, setDraftMeta] = useState<{ model: string; contextMessages: number; styleSamples: number; relationshipContext: string } | null>(null);
+  const [alternativeDrafts, setAlternativeDrafts] = useState<string[]>([]);
+  const [alternativesOpen, setAlternativesOpen] = useState(false);
+  const [alternativesBusy, setAlternativesBusy] = useState(false);
   const [feedbackVerdict, setFeedbackVerdict] = useState<'like' | 'not_like' | null>(null);
   const [feedbackSent, setFeedbackSent] = useState(false);
+  const [originalDraft, setOriginalDraft] = useState('');
+  const [learningNotice, setLearningNotice] = useState<{
+    text: string;
+    sampleId?: string;
+    conversationId: string;
+    conversationLabel: string;
+    scope: 'personal' | 'global';
+  } | null>(null);
+  const [globalRuleOpen, setGlobalRuleOpen] = useState(false);
+  const [globalRule, setGlobalRule] = useState('');
+  const [globalPersona, setGlobalPersona] = useState<GlobalPersona | null>(null);
+  const [globalSaving, setGlobalSaving] = useState(false);
   const [threadRefreshKey, setThreadRefreshKey] = useState(0);
   const [observations, setObservations] = useState<Observation[]>([]);
   const [obsLoading, setObsLoading] = useState(false);
@@ -903,6 +918,8 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   );
   const selected = selectedGroup?.representative ?? null;
   const selectedConversation = taskConversation(selected);
+  const pendingReplyCount = conversations.filter((conversation) => conversation.state === 'awaiting_owner').length;
+  const pendingTaskCount = tasks.filter((task) => !isInboxTask(task) && task.state === 'awaiting_owner').length;
 
   useEffect(() => {
     if (selectedGroup && selectedGroup.representative.task_id !== selectedId) {
@@ -912,9 +929,13 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
 
   useEffect(() => {
     setReplyText(selectedGroup?.draft?.content ?? '');
+    setOriginalDraft(selectedGroup?.draft?.content ?? '');
     setDraftMeta(null);
+    setAlternativeDrafts([]);
+    setAlternativesOpen(false);
     setFeedbackVerdict(null);
     setFeedbackSent(false);
+    setLearningNotice(null);
     setReplyOpen(true);
   }, [selectedGroup?.draft?.content, selectedGroup?.representative.task_id]);
 
@@ -958,6 +979,10 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     try {
       const result = await api.draftReply(selected.task_id);
       setReplyText(result.draft);
+      setOriginalDraft(result.draft);
+      setAlternativeDrafts([]);
+      setAlternativesOpen(false);
+      setLearningNotice(null);
       setDraftMeta({
         model: result.model,
         contextMessages: result.contextMessages,
@@ -971,15 +996,139 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
       setDrafting(false);
     }
   }
+  function buildGlobalRule(before: string, after: string): string {
+    const previous = before.trim();
+    const next = after.trim();
+    if (previous.includes('收到') && !next.includes('收到')) return '少用“收到”作为确认。';
+    if (next.includes('您') && !previous.includes('您')) return '对需要尊重的对象使用“您”。';
+    if (previous && next.length < previous.length * 0.75) return '回复更短，先给结论。';
+    return `优先使用类似“${next.slice(0, 20)}”的表达。`;
+  }
+
+  async function openGlobalLearning(before: string, after: string) {
+    if (!after.trim()) return;
+    try {
+      const bundle = await api.getPersona();
+      setGlobalPersona(bundle.global);
+      setGlobalRule(buildGlobalRule(before, after));
+      setGlobalRuleOpen(true);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '读取全局人设失败');
+    }
+  }
+
+  async function saveGlobalLearning() {
+    if (!globalPersona || !globalRule.trim() || globalSaving) return;
+    setGlobalSaving(true);
+    try {
+      const nextRule = globalRule.trim();
+      const nextRules = [...(globalPersona.style_rules ?? [])];
+      if (!nextRules.includes(nextRule)) nextRules.push(nextRule);
+      const saved = await api.saveGlobalPersona({ ...globalPersona, style_rules: nextRules });
+      setGlobalPersona(saved);
+      setLearningNotice((current) => current ? { ...current, scope: 'global' } : current);
+      setGlobalRuleOpen(false);
+      toast('已保存为全局规则。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '保存全局规则失败');
+    } finally {
+      setGlobalSaving(false);
+    }
+  }
+
+  async function undoLearning() {
+    if (!learningNotice) return;
+    if (learningNotice.sampleId) {
+      try {
+        await api.deleteStyleSample(learningNotice.sampleId);
+      } catch (error) {
+        toast(error instanceof Error ? error.message : '撤销学习失败');
+        return;
+      }
+    }
+    setLearningNotice(null);
+    toast('已撤销这次学习。');
+  }
+
+  async function toggleAlternatives() {
+    if (!selected || alternativesBusy) return;
+    if (alternativesOpen) {
+      setAlternativesOpen(false);
+      return;
+    }
+    if (alternativeDrafts.length > 0) {
+      setAlternativesOpen(true);
+      return;
+    }
+    setAlternativesBusy(true);
+    try {
+      const [first, second] = await Promise.all([
+        api.draftReply(selected.task_id),
+        api.draftReply(selected.task_id),
+      ]);
+      const current = replyText.trim();
+      const unique = [...new Set([first.draft.trim(), second.draft.trim()])]
+        .filter((text) => text && text !== current)
+        .slice(0, 2);
+      setAlternativeDrafts(unique);
+      setAlternativesOpen(true);
+      if (unique.length === 0) toast('暂时没有生成新的说法。');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '生成备选失败');
+    } finally {
+      setAlternativesBusy(false);
+    }
+  }
+
+  function applyAlternative(text: string) {
+    setReplyText(text);
+    setAlternativesOpen(false);
+    markManualTakeover();
+  }
+
   async function sendReply() {
     if (!selected || !replyText.trim() || busy || draftStatus === 'stale' || draftStatus === 'superseded') return;
     setBusy(true);
+    const finalText = replyText.trim();
+    const beforeText = originalDraft.trim();
+    const conversationId = typeof selected.metadata?.conversation_id === 'string'
+      ? selected.metadata.conversation_id
+      : '';
+    const conversationLabel = selectedGroup?.name || '当前会话';
     try {
-      const result = await api.reply(selected.task_id, replyText.trim());
+      const result = await api.reply(selected.task_id, finalText);
       toast(result.autoVerified ? '已发送并回读，低风险任务已自动验收。' : '已发送并回读，任务进入待验收。');
       setReplyText('');
       setReplyOpen(false);
       setThreadRefreshKey((value) => value + 1);
+      if (finalText !== beforeText && conversationId) {
+        let previousIds = new Set<string>();
+        try {
+          previousIds = new Set((await api.styleSamples(conversationId)).map((sample) => sample.sample_id));
+        } catch {
+          // 没有历史样本时仍然继续保存本次学习
+        }
+        try {
+          await api.saveCalibrationSample(finalText, conversationId);
+          let sampleId: string | undefined;
+          try {
+            const samples = await api.styleSamples(conversationId);
+            sampleId = samples.find((sample) => sample.text === finalText && !previousIds.has(sample.sample_id))?.sample_id;
+          } catch {
+            // 样本列表读取失败时保留本次学习，但无法单条撤销
+          }
+          setLearningNotice({
+            text: finalText,
+            sampleId,
+            conversationId,
+            conversationLabel,
+            scope: 'personal',
+          });
+          toast('已发送，并记住这次修改：仅当前对象生效。');
+        } catch {
+          toast('已发送；这次修改暂未写入学习样本。');
+        }
+      }
       onRefresh();
     } catch (error) {
       toast(error instanceof Error ? error.message : '发送失败');
@@ -1051,6 +1200,24 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   }
   return (
     <>
+      <div className="inbox-overview stagger-in" aria-label="收件箱概览">
+        <button className="inbox-overview-item" type="button" onClick={() => setFilter('awaiting_owner')}>
+          <CircleAlert size={13} strokeWidth={1.8} />
+          <strong>{pendingReplyCount}</strong>
+          <span>条待回复</span>
+        </button>
+        <button className="inbox-overview-item" type="button" onClick={onOpenTasks}>
+          <ClipboardCheck size={13} strokeWidth={1.8} />
+          <strong>{pendingTaskCount}</strong>
+          <span>个任务待确认</span>
+        </button>
+        <button className="inbox-overview-item" type="button" onClick={onOpenTwin}>
+          <Sparkles size={13} strokeWidth={1.8} />
+          <strong>{learningCount}</strong>
+          <span>条已学习</span>
+        </button>
+        <span className="inbox-overview-tail">默认仅当前人学习 <span className="badge">草稿模式</span></span>
+      </div>
       <div
         className={`task-layout${resizingSidebar ? ' resizing' : ''}`}
         style={{ '--task-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
@@ -1327,6 +1494,16 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
               </div>
 
               <div className="detail-bottom-stack">
+                {learningNotice ? (
+                  <div className="inbox-learning-notice" role="status">
+                    <span className="inbox-learning-icon"><Sparkles size={13} strokeWidth={1.8} /></span>
+                    <span>
+                      已记住这次修改 · {learningNotice.scope === 'global' ? '全局规则' : `仅 ${learningNotice.conversationLabel}`}
+                    </span>
+                    <button className="text-link" type="button" onClick={() => void undoLearning()}>撤销</button>
+                    <button className="text-link" type="button" onClick={() => void openGlobalLearning(originalDraft, learningNotice.text)}>设为全局</button>
+                  </div>
+                ) : null}
                 {replyContext(selected) && selected.state !== 'completed' && selected.state !== 'canceled' && selected.state !== 'failed' ? (
                   <section className={`reply-dock${replyOpen ? ' open' : ''}`} aria-label="代我回复">
                     <button
@@ -1409,6 +1586,20 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                             ) : null}
                           </div>
                         ) : null}
+                        <div className="draft-alternatives-toolbar">
+                          <button className="button small ghost" type="button" disabled={alternativesBusy || drafting} onClick={() => void toggleAlternatives()}>
+                            {alternativesBusy ? '生成备选中…' : alternativesOpen ? '收起备选' : '换一种说法 · 2 个备选'}
+                          </button>
+                        </div>
+                        {alternativesOpen && alternativeDrafts.length > 0 ? (
+                          <div className="draft-alternatives">
+                            {alternativeDrafts.map((draft, index) => (
+                              <button key={`${draft}-${index}`} className="draft-alternative" type="button" onClick={() => applyAlternative(draft)}>
+                                {draft}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
                         {typeof selected.metadata?.auto_reply_status === 'string' ? (
                           <div className="draft-meta">
                             <span className="badge neutral">自动回复：{selected.metadata.auto_reply_status === 'sent' ? '已发送' : selected.metadata.auto_reply_status === 'waiting' ? '等待中' : selected.metadata.auto_reply_status === 'held' ? '已停下' : '已接管'}</span>
@@ -1429,6 +1620,9 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                           <button className="button primary" type="button" disabled={busy || !replyText.trim() || draftStatus === 'stale' || draftStatus === 'superseded'} onClick={sendReply}>
                             <Send size={14} strokeWidth={1.8} />
                             发送并回读
+                          </button>
+                          <button className="button ghost" type="button" disabled={!replyText.trim() || draftStatus === 'stale' || draftStatus === 'superseded'} onClick={() => void openGlobalLearning(originalDraft, replyText)}>
+                            保存为全局
                           </button>
                         </div>
                         {typeof selected.metadata?.sent_content === 'string' ? (
@@ -1552,6 +1746,25 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
             <p>之后可在 审计 → 已忽略的对话 恢复。</p>
           </>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={globalRuleOpen}
+        title="保存为全局规则"
+        confirmLabel="确认保存"
+        busy={globalSaving}
+        onCancel={() => setGlobalRuleOpen(false)}
+        onConfirm={() => void saveGlobalLearning()}
+      >
+        <p>系统根据这次修改整理了一条规则。保存后会应用于新联系人和没有个人例外的对象。</p>
+        <textarea
+          className="field-area"
+          rows={3}
+          value={globalRule}
+          onChange={(event) => setGlobalRule(event.target.value)}
+          placeholder="输入一条全局表达规则"
+        />
+        <p className="form-hint">已有个人例外不会被这条全局规则覆盖。保存前请确认它确实是稳定习惯。</p>
       </Modal>
     </>
   );

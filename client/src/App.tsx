@@ -60,7 +60,7 @@ function Root() {
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [activeProfile, setActiveProfile] = useState<string | null>(null);
   const [profileBusy, setProfileBusy] = useState(false);
-  const [page, setPage] = useState<PageKey>('dashboard');
+  const [page, setPage] = useState<PageKey>('inbox');
   const [selectedTask, setSelectedTask] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [resolving, setResolving] = useState(IS_TAURI);
@@ -413,12 +413,29 @@ function Root() {
       <div ref={pageRef} key={page} className="page-body">
         {page === 'dashboard' ? <Dashboard data={data} onNavigate={setPage} onOpenTask={openTask} /> : null}
         {page === 'inbox' && api ? (
-          <Tasks api={api} tasks={data.tasks} selectedId={selectedTask} onSelect={setSelectedTask} onRefresh={refresh} />
+          <Tasks
+            api={api}
+            tasks={data.tasks}
+            selectedId={selectedTask}
+            onSelect={setSelectedTask}
+            onRefresh={refresh}
+            learningCount={data.autoReply?.available_style_samples ?? 0}
+            onOpenTasks={() => setPage('tasks')}
+            onOpenTwin={() => setPage('memory')}
+          />
         ) : null}
         {page === 'tasks' && api ? (
           <TaskCenter api={api} tasks={data.tasks} selectedId={selectedTask} onSelect={setSelectedTask} onRefresh={refresh} />
         ) : null}
-        {page === 'memory' && api ? <Memory data={data} api={api} theme={theme} onRefresh={refresh} /> : null}
+        {page === 'memory' && api ? (
+          <Memory
+            data={data}
+            api={api}
+            theme={theme}
+            onRefresh={refresh}
+            onOpenSettings={() => setPage('automation')}
+          />
+        ) : null}
         {page === 'automation' && api ? (
           <Automation
             data={data}

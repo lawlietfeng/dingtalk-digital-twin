@@ -9,17 +9,24 @@ import { useTheme } from './hooks/useTheme';
 import { useTwin } from './hooks/useTwin';
 import { TwinApi } from './lib/api';
 import { revealPage } from './lib/motion';
-import type { BootstrapInfo, Connection, LoginResult, ProfileSummary } from './lib/types';
+import type { BootstrapInfo, Connection, LoginResult, ProfileSummary, Task } from './lib/types';
 import { Agents } from './pages/Agents';
+import { Automation } from './pages/Automation';
 import { Audit } from './pages/Audit';
 import { Connect } from './pages/Connect';
 import { Dashboard } from './pages/Dashboard';
 import { Memory } from './pages/Memory';
 import { ProfileSetup } from './pages/ProfileSetup';
 import { Tasks } from './pages/Tasks';
+import { TaskCenter } from './pages/TaskCenter';
 import { Tools } from './pages/Tools';
 
 const CONNECTION_KEY = 'lawliet-connection';
+
+function isFormalTask(task: Task): boolean {
+  const kind = task.metadata?.kind;
+  return task.deliverable_type !== 'message_draft' && kind !== 'system_notification' && kind !== 'follow_up';
+}
 
 const IS_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -60,6 +67,7 @@ function Root() {
   const [modelReady, setModelReady] = useState(() => Boolean(window.localStorage.getItem('lawliet-model-config')));
   const pageRef = useRef<HTMLDivElement>(null);
   const lastPending = useRef(0);
+  const pendingNotifyTimer = useRef<number | null>(null);
 
   const api = useMemo(() => (connection ? new TwinApi(connection.baseUrl, connection.token) : null), [connection]);
   const { data, refresh } = useTwin(api);
@@ -136,6 +144,35 @@ function Root() {
       const payload = latest.payload as { error?: string } | null;
       toast(`人设生成失败：${payload?.error ?? '未知错误'}`);
     }
+    if (latest.type === 'task.agent.failed' || latest.type === 'task.plan.failed') {
+      if (IS_TAURI) {
+        void invoke('notify_pending', {
+          title: '分身执行失败',
+          body: '有一项任务执行失败，请打开收件箱检查。',
+        }).catch(() => {});
+      }
+    }
+    if (latest.type === 'auto_reply.held') {
+      toast('分身停下来等你确认，请查看收件箱。');
+      if (IS_TAURI) {
+        void invoke('notify_pending', {
+          title: '分身停下来等你确认',
+          body: '有一条消息需要你亲自处理。',
+        }).catch(() => {});
+      }
+    }
+    if (latest.type === 'task.draft.failed') {
+      toast('草稿生成失败，请检查回复引擎和钉钉授权。');
+      if (IS_TAURI) {
+        void invoke('notify_pending', {
+          title: '草稿生成失败',
+          body: '自动回复没有发送，请打开收件箱检查。',
+        }).catch(() => {});
+      }
+    }
+    if (latest.type === 'auto_reply.frequency_paused') {
+      toast('检测到异常频率，当前会话自动回复已暂停。');
+    }
   }, [data.events, toast]);
 
   useEffect(() => {
@@ -167,13 +204,23 @@ function Root() {
     if (!IS_TAURI) return;
     void invoke('set_pending_count', { count: pendingCount }).catch(() => {});
     if (pendingCount > lastPending.current && (data.status?.settings?.notifications ?? true)) {
-      void invoke('notify_pending', {
-        title: '有新的待确认消息',
-        body: `${pendingCount} 个任务需要你确认`,
-      }).catch(() => {});
+      if (pendingNotifyTimer.current !== null) window.clearTimeout(pendingNotifyTimer.current);
+      pendingNotifyTimer.current = window.setTimeout(() => {
+        void invoke('notify_pending', {
+          title: '有新的待处理事项',
+          body: `${pendingCount} 件事需要你查看`,
+        }).catch(() => {});
+        pendingNotifyTimer.current = null;
+      }, 30_000);
     }
     lastPending.current = pendingCount;
-  }, [pendingCount]);
+    return () => {
+      if (pendingNotifyTimer.current !== null) {
+        window.clearTimeout(pendingNotifyTimer.current);
+        pendingNotifyTimer.current = null;
+      }
+    };
+  }, [pendingCount, data.status?.settings?.notifications]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => revealPage(pageRef.current), 40);
@@ -181,9 +228,10 @@ function Root() {
   }, [page, data.loading]);
 
   const openTask = useCallback((taskId: string) => {
+    const task = data.tasks.find((item) => item.task_id === taskId);
     setSelectedTask(taskId);
-    setPage('tasks');
-  }, []);
+    setPage(task && isFormalTask(task) ? 'tasks' : 'inbox');
+  }, [data.tasks]);
 
   async function switchProfile(profile: string) {
     setProfileBusy(true);
@@ -344,6 +392,8 @@ function Root() {
       liveLabel={data.connected ? '实时连接' : '连接中断'}
       dwsReady={Boolean(data.status?.dws.authenticated)}
       modelReady={Boolean(data.status?.model?.configured) || modelReady}
+      autoReplyEnabled={Boolean(data.autoReply?.shared.enabled)}
+      groupAutoReplyEnabled={Boolean(data.autoReply?.shared.group_enabled)}
       profiles={profiles}
       activeProfile={activeProfile}
       profileBusy={profileBusy}
@@ -362,10 +412,26 @@ function Root() {
 
       <div ref={pageRef} key={page} className="page-body">
         {page === 'dashboard' ? <Dashboard data={data} onNavigate={setPage} onOpenTask={openTask} /> : null}
-        {page === 'tasks' && api ? (
+        {page === 'inbox' && api ? (
           <Tasks api={api} tasks={data.tasks} selectedId={selectedTask} onSelect={setSelectedTask} onRefresh={refresh} />
         ) : null}
+        {page === 'tasks' && api ? (
+          <TaskCenter api={api} tasks={data.tasks} selectedId={selectedTask} onSelect={setSelectedTask} onRefresh={refresh} />
+        ) : null}
         {page === 'memory' && api ? <Memory data={data} api={api} theme={theme} onRefresh={refresh} /> : null}
+        {page === 'automation' && api ? (
+          <Automation
+            data={data}
+            connection={connection}
+            api={api}
+            onRefresh={refresh}
+            onDisconnect={() => {
+              window.localStorage.removeItem(CONNECTION_KEY);
+              setConnection(null);
+              setConnectError(null);
+            }}
+          />
+        ) : null}
         {page === 'agents' && api ? <Agents data={data} api={api} /> : null}
         {page === 'tools' && api ? <Tools api={api} /> : null}
         {page === 'audit' && api ? (

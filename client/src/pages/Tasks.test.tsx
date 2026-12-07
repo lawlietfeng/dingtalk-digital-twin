@@ -37,7 +37,16 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-function createTask(): Task {
+function createTask(overrides: Partial<Task> = {}): Task {
+  const metadata = {
+    conversation_id: 'conversation-1',
+    conversation_name: '客户群',
+    sender: '同事',
+    sender_open_dingtalk_id: 'user-1',
+    message_id: 'message-1',
+    message_count: 1,
+    ...(overrides.metadata ?? {}),
+  };
   return {
     task_id: 'task-1',
     title: '回复客户',
@@ -47,16 +56,10 @@ function createTask(): Task {
     risk_level: 'l1',
     requester_id: 'colleague',
     owner_id: 'owner',
-    metadata: {
-      conversation_id: 'conversation-1',
-      conversation_name: '客户群',
-      sender: '同事',
-      sender_open_dingtalk_id: 'user-1',
-      message_id: 'message-1',
-      message_count: 1,
-    },
     created_at: '2026-11-30T08:00:00Z',
     updated_at: '2026-11-30T08:10:00Z',
+    ...overrides,
+    metadata,
   };
 }
 
@@ -102,10 +105,12 @@ describe('Tasks', () => {
         onRefresh={vi.fn()}
       />,
     );
+    expect(container.querySelector('.inbox-row')).toHaveClass('state-awaiting_owner', 'active');
+    expect(container.querySelector('.task-row')).not.toBeInTheDocument();
     const detailScroll = container.querySelector<HTMLElement>('.detail-scroll');
     detailScroll!.style.overflowY = 'auto';
 
-    expect(await screen.findByText('你好')).toBeInTheDocument();
+    expect((await screen.findAllByText('你好')).length).toBeGreaterThan(0);
     expect(scrollTo).toHaveBeenCalledWith({ top: 8, behavior: 'auto' });
     const bottomStack = container.querySelector<HTMLElement>('.detail-bottom-stack');
     const footer = container.querySelector<HTMLElement>('.detail-footer-actions');
@@ -120,7 +125,7 @@ describe('Tasks', () => {
     expect(detailScroll).not.toContainElement(bottomStack);
     expect(detailScroll).not.toContainElement(footer);
     expect(container.querySelector('.risk-strip')).not.toBeInTheDocument();
-    expect(within(footer!).getByRole('button', { name: '批准并排队' })).toBeInTheDocument();
+    expect(within(footer!).getByRole('button', { name: '同意并处理' })).toBeInTheDocument();
 
     detailScroll!.scrollTop = 0;
     vi.spyOn(detailScroll!, 'getBoundingClientRect').mockReturnValue({
@@ -146,4 +151,117 @@ describe('Tasks', () => {
     fireEvent.click(replyTrigger);
     expect(replyTrigger).toHaveAttribute('aria-expanded', 'true');
   });
+
+  it('同一群聊不同发送人聚合为一条会话，草稿过期时不可发送', async () => {
+    const api = {
+      taskLearningImpact: vi.fn().mockResolvedValue({
+        profile_needs_review: false,
+        global_needs_review: false,
+        memories: [],
+      }),
+      taskMessages: vi.fn().mockResolvedValue({
+        conversation_id: 'group-1',
+        messages: [],
+        has_more: false,
+        next_page_token: null,
+        cached: false,
+        warning: null,
+      }),
+    } as unknown as TwinApi;
+    const first = createTask({
+      task_id: 'task-a',
+      metadata: {
+        conversation_id: 'group-1',
+        conversation_name: '项目群',
+        sender: '同事 A',
+        sender_open_dingtalk_id: 'user-a',
+        message_id: 'm-a',
+        message_count: 2,
+        last_message_time: '2026-11-30T08:00:00Z',
+        draft: '旧草稿',
+        draft_status: 'ready',
+        draft_at: '2026-11-30T08:01:00Z',
+        draft_conversation_version: 1,
+        conversation_version: 1,
+      },
+    });
+    const second = createTask({
+      task_id: 'task-b',
+      metadata: {
+        conversation_id: 'group-1',
+        conversation_name: '项目群',
+        sender: '同事 B',
+        sender_open_dingtalk_id: 'user-b',
+        message_id: 'm-b',
+        message_count: 1,
+        last_message_time: '2026-11-30T08:05:00Z',
+        conversation_version: 2,
+      },
+    });
+
+    const { container } = render(
+      <Tasks
+        api={api}
+        tasks={[first, second]}
+        selectedId="task-b"
+        onSelect={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelectorAll('.inbox-row')).toHaveLength(1);
+    expect(container.querySelector('.inbox-row')).toHaveTextContent('同事 A、同事 B');
+    expect(screen.getByText('草稿过期')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发送并回读' })).toBeDisabled();
+  });
+
+  it('本人回复后旧草稿显示已回复且不可发送', async () => {
+    const api = {
+      taskLearningImpact: vi.fn().mockResolvedValue({
+        profile_needs_review: false,
+        global_needs_review: false,
+        memories: [],
+      }),
+      taskMessages: vi.fn().mockResolvedValue({
+        conversation_id: 'group-1',
+        messages: [],
+        has_more: false,
+        next_page_token: null,
+        cached: false,
+        warning: null,
+      }),
+    } as unknown as TwinApi;
+    const task = createTask({
+      task_id: 'task-superseded',
+      metadata: {
+        conversation_id: 'group-1',
+        conversation_name: '项目群',
+        sender: '同事 A',
+        sender_open_dingtalk_id: 'user-a',
+        message_id: 'm-a',
+        message_count: 1,
+        last_message_time: '2026-11-30T08:05:00Z',
+        draft: '旧草稿',
+        draft_status: 'superseded',
+        draft_at: '2026-11-30T08:01:00Z',
+        draft_conversation_version: 1,
+        conversation_version: 2,
+      },
+    });
+
+    render(
+      <Tasks
+        api={api}
+        tasks={[task]}
+        selectedId="task-superseded"
+        onSelect={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText('已回复').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: '发送并回读' })).toBeDisabled();
+    expect(screen.getByText('旧草稿仅保留历史，不再允许发送。')).toBeInTheDocument();
+  });
+
 });

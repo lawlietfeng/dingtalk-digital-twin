@@ -1,7 +1,9 @@
 use crate::persona::LearningSources;
+use crate::storage::JsonStore;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 use std::sync::RwLock;
 use twin_memory::Node;
 use uuid::Uuid;
@@ -22,31 +24,34 @@ pub struct MemoryCandidate {
 }
 
 pub struct MemoryCandidateStore {
-    path: PathBuf,
+    store: JsonStore,
     candidates: RwLock<Vec<MemoryCandidate>>,
 }
 
 impl MemoryCandidateStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let candidates = std::fs::read_to_string(&path)
+        Self::from_store(JsonStore::file(path))
+    }
+
+    pub fn from_store(store: JsonStore) -> Self {
+        let candidates = store
+            .read()
             .ok()
-            .and_then(|raw| serde_json::from_str::<Vec<MemoryCandidate>>(&raw).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_slice::<Vec<MemoryCandidate>>(&raw).ok())
             .unwrap_or_default();
         Self {
-            path,
+            store,
             candidates: RwLock::new(candidates),
         }
     }
 
     fn persist(&self, candidates: &[MemoryCandidate]) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let payload = serde_json::to_vec_pretty(candidates).map_err(|error| error.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 

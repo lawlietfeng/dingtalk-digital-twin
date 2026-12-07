@@ -2,7 +2,8 @@ import { commandShortcut, pageShortcut } from '../lib/desktop';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Moon, Pause, Play, Search, Sun } from 'lucide-react';
 import type { PageKey } from './AppShell';
-import { AgentIcon, AuditIcon, DashboardIcon, MemoryIcon, TasksIcon, ToolsIcon } from './Icons';
+import { DashboardIcon, MemoryIcon, TasksIcon, ToolsIcon } from './Icons';
+import { Inbox } from 'lucide-react';
 
 interface CommandPaletteProps {
   onClose: () => void;
@@ -36,12 +37,11 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const items: CommandItem[] = useMemo(() => [
-    { id: 'dashboard', group: '导航', label: '首页', hint: '工作台', shortcut: pageShortcut(1), icon: <DashboardIcon />, run: () => onNavigate('dashboard') },
-    { id: 'tasks', group: '导航', label: '任务', hint: '任务与确认', shortcut: pageShortcut(2), icon: <TasksIcon />, run: () => onNavigate('tasks') },
-    { id: 'memory', group: '导航', label: '记忆', hint: '记忆与关系', shortcut: pageShortcut(3), icon: <MemoryIcon />, run: () => onNavigate('memory') },
-    { id: 'agents', group: '导航', label: '智能体', hint: '智能体与权限', shortcut: pageShortcut(4), icon: <AgentIcon />, run: () => onNavigate('agents') },
-    { id: 'audit', group: '导航', label: '审计', hint: '审计与设置', shortcut: pageShortcut(5), icon: <AuditIcon />, run: () => onNavigate('audit') },
-    { id: 'tools', group: '导航', label: '工具', hint: '工具与数据', shortcut: pageShortcut(6), icon: <ToolsIcon />, run: () => onNavigate('tools') },
+    { id: 'dashboard', group: '导航', label: '今天', hint: '待你处理与今日概览', shortcut: pageShortcut(1), icon: <DashboardIcon />, run: () => onNavigate('dashboard') },
+    { id: 'inbox', group: '导航', label: '收件箱', hint: '消息、草稿、跟进与观察', shortcut: pageShortcut(2), icon: <Inbox />, run: () => onNavigate('inbox') },
+    { id: 'tasks', group: '导航', label: '任务', hint: '正式任务、计划与执行', shortcut: pageShortcut(3), icon: <TasksIcon />, run: () => onNavigate('tasks') },
+    { id: 'memory', group: '导航', label: '我的表达', hint: '人设、关系与校准', shortcut: pageShortcut(4), icon: <MemoryIcon />, run: () => onNavigate('memory') },
+    { id: 'automation', group: '导航', label: '自动化', hint: '自动回复、模型、工具与审计', shortcut: pageShortcut(5), icon: <ToolsIcon />, run: () => onNavigate('automation') },
     {
       id: 'pause',
       group: '操作',

@@ -1,7 +1,7 @@
 # 系统架构总览
 
 状态：当前事实 + 目标架构
-最后核对：2026-11-30
+最后核对：2026-12-01
 
 ## 1. 目标与状态
 
@@ -30,14 +30,16 @@ Rust twin-service
   |- DWS Adapter / 消息和工具调用
   |- 事件监听和任务调度
   |- Grafeo 关系图
-  |- 人设和会话画像
+  |- 人设、会话画像和共享抽象表达
+  |- 自动回复策略、白名单和调度
+  |- 任务执行计划与工具确认
   |- 风险策略
   |- Codex Adapter
-  |- 备份和运维
+  |- 存储迁移、导出和运维
   |
   +-- DWS CLI
-  +-- 本地 JSON 存储
-  +-- 本地媒体 / 工作区 / outbox
+  +-- SQLCipher 账号主库
+  +-- AES-GCM 加密媒体 / 工作区 / outbox
   +-- Codex CLI
 ```
 
@@ -51,9 +53,9 @@ DWS 事件
 -> 风险判断
 -> 生成或合并任务提案
 -> 自动草稿
--> 主人确认
--> 标记已读
+-> 主人确认或自动回复策略放行
 -> 发送并回读
+-> 回读成功后标记已读
 -> 低风险自动验收 / 高风险人工验收
 ```
 
@@ -78,10 +80,12 @@ DWS 事件
 | dws | DWS CLI 调用、消息读取和发送 | 人格、记忆 |
 | agent_adapter | 启动和控制 Codex | 直接发送钉钉消息 |
 | task_engine | 状态机、队列和调度 | 直接操作 DWS |
-| memory | 关系图、人设和会话画像 | 自动授予权限 |
+| memory | 关系图、人设、会话画像、共享抽象表达和表达校准 | 自动授予权限 |
+| auto_reply | 自动回复开关、白名单、等待、停机、频率保护和回复审计 | 工具执行、任务执行 |
+| task_plan | 多步骤计划、工具参数确认、顺序执行和失败停机 | 对话自动回复、绕过审批 |
 | risk | 关键词规则和风险分级 | 直接发送消息 |
 | audit | 记录动作、依据和结果 | 业务决策 |
-| storage | JSON 文件、Grafeo 快照、本地文件 | 业务策略 |
+| storage | SQLCipher 文档与消息、FTS5、加密媒体、导入导出 | 业务策略 |
 
 ## 5. 信任边界
 
@@ -104,7 +108,7 @@ ProfileContext
   +- listener lifecycle
 
 twin-service
-  |- Global: install-token / model config
+  |- Global: install-token / model config / auto-reply policy / shared voice
   |- Per profile: tasks / memory / persona / observations / risk rules / media / workspaces
   +- Single active profile listener
 ```
@@ -123,20 +127,19 @@ twin-service
 
 | 存储 | 当前内容 |
 |---|---|
-| Grafeo | 会话关系图，启动时从 `memory.json` 回灌 |
-| `tasks.json` | 任务、状态和任务 metadata |
-| `settings.json` | 自动草稿、群聊策略、噪音词、媒体目录等 |
-| `persona.json` | 全局人设和会话画像 |
-| `persona_bootstrap.json` | 人设自动生成状态 |
-| `observations.json` | 群聊观察项 |
-| `risk_rules.json` | 风险规则 |
+| Grafeo | 会话关系图，启动时从 SQLCipher 的 `memory` 文档回灌 |
+| `data.sqlite` | SQLCipher 账号主库：消息、FTS、记忆、人设、任务、设置、观察和审计文档 |
+| `storage.json` | 全局媒体根目录配置，不含聊天正文 |
 | `model.json` | 模型配置 |
-| 文件系统 | 工作区、媒体、outbox、日志、备份 |
-| `profiles/<corpId_userId>/` | v0.2 已实现的账号级任务、记忆、人设、设置、观察、审批和审计 |
+| `auto_reply_shared.json` | 跨企业共享的自动回复策略、群聊总开关、等待默认值和校准计数 |
+| `shared_voice.json` | 跨企业共享的抽象表达，不包含原始聊天正文 |
+| `media/<匿名账号ID>/YYYY/MM/*.enc` | AES-256-GCM 加密媒体文件，SQLite 只保存对象和消息锚点 |
+| 文件系统 | 工作区、outbox、日志、导出包 |
+| `profiles/<corpId_userId>/` | 账号级 SQLCipher 主库和本地工作区 |
 
-`install-token` 和 `model.json` 保持在全局数据目录。
+`install-token`、`model.json`、`storage.json` 和全局媒体根目录保持在全局数据目录。
 
-当前没有 SQLite。架构早期文档中的 SQLite 是目标方案，不是现状。
+旧 JSON 数据在首次启动时自动迁移到 SQLCipher；校验成功后删除旧明文文件。迁移失败保留旧数据并回滚。详细约定见 `docs/contracts/09-storage.md`。
 
 账号数据已经按 `corpId:userId` 隔离；`install-token` 和 `model.json` 保持全局。
 
@@ -145,19 +148,20 @@ twin-service
 已实现：
 
 - 消息监听的单聊 / 全部群 / @我
-- 消息发送、已读、回读
-- 任务提案和完整状态机
+- 消息发送、回读成功后标记已读
+- 任务提案、完整状态机和多步骤执行计划
 - Codex Adapter
 - 隔离工作区
-- 关系图、人设、会话画像
+- 关系图、人设、会话画像、改稿学习、试一句和历史回放
 - 风险规则和 AI 体检
 - 文档、钉盘、AI 表格基础工具
-- 客户端六个页面
+- 客户端五个主入口：今天、收件箱、任务、我的表达、自动化；自动化内收纳回复引擎、工具和审计
 - 多企业账号单活切换和账号级数据隔离
 - DWS 版本检查、升级、烟测和回滚
 - 日程、待办读取和基础写入
 - 写操作审批和审计
 - 交付物、证据和验收门禁
+- 自动回复默认关闭、白名单、群聊总开关、@ 我、等待时间、中文回复和异常停机
 - Codex 流式进度、取消和 diff / 测试证据
 - 记忆候选、Q1-Q10 查询、冲突处理和手动删除
 - 加密备份、限时完全访问
@@ -182,7 +186,7 @@ twin-service
 ## 8. 设计原则
 
 - 读取不修改状态
-- 回复事务才修改已读
+- 发送并回读成功后才修改已读
 - Agent 不直接持有 DWS 凭据
 - 高风险动作必须可确认、可审计、可回滚
 - 默认隔离，完全访问显式开启

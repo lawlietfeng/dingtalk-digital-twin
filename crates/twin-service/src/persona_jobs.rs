@@ -3,7 +3,8 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 use std::sync::RwLock;
 use uuid::Uuid;
 
@@ -185,36 +186,39 @@ impl ConversationProfileJob {
 }
 
 pub struct ConversationProfileJobStore {
-    path: PathBuf,
+    store: crate::storage::JsonStore,
     jobs: RwLock<HashMap<String, ConversationProfileJob>>,
 }
 
 impl ConversationProfileJobStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let jobs = std::fs::read_to_string(&path)
+        Self::from_store(crate::storage::JsonStore::file(path))
+    }
+
+    pub fn from_store(store: crate::storage::JsonStore) -> Self {
+        let jobs = store
+            .read()
             .ok()
-            .and_then(|raw| serde_json::from_str::<Vec<ConversationProfileJob>>(&raw).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_slice::<Vec<ConversationProfileJob>>(&raw).ok())
             .unwrap_or_default()
             .into_iter()
             .map(|job| (job.job_id.clone(), job))
             .collect();
         Self {
-            path,
+            store,
             jobs: RwLock::new(jobs),
         }
     }
 
     fn persist(&self, jobs: &HashMap<String, ConversationProfileJob>) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let mut items: Vec<ConversationProfileJob> = jobs.values().cloned().collect();
         items.sort_by_key(|job| std::cmp::Reverse(job.updated_at));
         let payload = serde_json::to_vec_pretty(&items).map_err(|error| error.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 
@@ -271,16 +275,6 @@ impl ConversationProfileJobStore {
         })
     }
 
-    pub fn list(&self, limit: usize) -> Vec<ConversationProfileJob> {
-        let mut items: Vec<ConversationProfileJob> = self
-            .jobs
-            .read()
-            .map(|jobs| jobs.values().cloned().collect())
-            .unwrap_or_default();
-        items.sort_by_key(|job| std::cmp::Reverse(job.updated_at));
-        items.truncate(limit.clamp(1, 100));
-        items
-    }
     pub fn active(&self) -> Option<ConversationProfileJob> {
         self.jobs.read().ok().and_then(|jobs| {
             jobs.values()

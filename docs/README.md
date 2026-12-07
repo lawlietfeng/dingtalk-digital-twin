@@ -1,7 +1,7 @@
 # 文档索引与维护规则
 
 状态：当前事实
-最后核对：2026-11-30
+最后核对：2026-12-01
 适用版本：`v0.1.1` 开发者预览版
 
 ## 1. 文档状态
@@ -22,9 +22,10 @@
 | 分支 | `main` |
 | 平台 | Windows 桌面预览、macOS 11.0+ 桌面预览 |
 | 架构 | Windows x64；macOS arm64 / x86_64 |
-| Rust 测试 | 110 项通过，其中 `twin-service` 88 项 |
-| 前端测试 | Vitest 51 项通过 |
-| 前端覆盖率 | 语句 75.43%，分支 71.99%，行 75.37% |
+| 长期存储 | SQLCipher + AES-GCM 媒体 + 当前账号搜索 + 加密导出/增量导入；2026-12-01 已验收 |
+| Rust 测试 | 139 项通过，其中 `twin-service` 117 项 |
+| 前端测试 | Vitest 65 项通过 |
+| 前端覆盖率 | 以最新 `npm run test:coverage` 输出为准 |
 | Windows 自动验证 | `scripts/verify-v02.ps1`，48 个断言 |
 | Codex | `0.171.0-alpha.13.2` |
 | Windows DWS | `v1.0.70` |
@@ -72,12 +73,17 @@
 - [风险策略契约](contracts/06-risk-policy.md)
 - [主题 JSON 契约](contracts/07-theme-json.md)
 - [前端界面约束](contracts/08-frontend-ui-constraints.md)
+- [本地长期存储](contracts/09-storage.md)
+- [自动回复](contracts/10-auto-reply.md)
+- [任务与工具 v2](contracts/11-task-and-tools.md)
+- [我的表达：多轮模拟与矫正闭环 v1](contracts/12-persona-simulation.md)
 
 ### 产品与设计
 
 - [用户旅程](02-user-journey.md)
 - [核心记忆查询](04-core-memory-queries.md)
 - [关系模型](08-relationship-model.md)
+- [数字分身产品终稿](11-final-product-spec.md)
 - [图谱视觉设计](09-graph-visual-design.md)
 
 ### 安全与质量
@@ -86,12 +92,14 @@
 - [Agent 进程隔离历史方案](security/agent-isolation-options.md)
 - [Q1-Q10 真实数据校准](qa/q1-q10.md)
 - [Prompt Injection 红队记录](qa/prompt-injection.md)
+- [v1 自动回复与任务终态验收](qa/v1-acceptance.md)
 
 ### 历史记录
 
 - [产品决策记录](03-scope-and-decisions.md)
 - [UI 刷新研究](ui-refresh-research.md)
 - [2026-11-30 完整交接归档](archive/2026-11-30-handoff-full.md)
+- [2026-12-01 长期存储验收归档](archive/2026-12-01-storage-acceptance.md)
 - [2026-11-27 关系模型与图谱记录](archive/2026-11-27-relationship-graph-record.md)
 
 ## 5. 维护规则

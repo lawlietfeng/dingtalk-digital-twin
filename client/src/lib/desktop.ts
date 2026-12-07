@@ -20,6 +20,11 @@ export async function saveJson(filename: string, value: unknown): Promise<string
   return filename;
 }
 
+export async function chooseDirectory(): Promise<string | null> {
+  if (!('__TAURI_INTERNALS__' in window)) return null;
+  return invoke<string | null>('choose_directory');
+}
+
 export function mediaLink(api: TwinApi, filename: string, onError: (message: string) => void) {
   return {
     href: api.mediaUrl(filename),

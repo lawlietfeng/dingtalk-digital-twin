@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Ban,
   BellOff,
-  Bot,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -21,7 +20,6 @@ import {
   MessageSquare,
   Paperclip,
   Play,
-  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -35,6 +33,7 @@ import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
 import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type LearningChoice, type LearningImpact, type Observation, type RiskLevel, type Task, type TaskMessage, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
+import { FollowUpPanel } from './FollowUpPanel';
 import { useToast } from '../hooks/toastContext';
 
 interface TasksProps {
@@ -47,13 +46,38 @@ interface TasksProps {
 
 type Filter = 'all' | TaskState | 'observations';
 
-const FILTERS: Array<{ key: Filter; label: string; match: (task: Task) => boolean; icon: ReactNode }> = [
+interface ConversationDraft {
+  content: string;
+  status: string;
+  at: string;
+  version: number;
+  model: string;
+  contextMessages: number;
+  styleSamples: number;
+  relationshipContext: string;
+}
+
+interface InboxConversation {
+  id: string;
+  name: string;
+  type: string;
+  tasks: Task[];
+  representative: Task;
+  followUpTask: Task | null;
+  latestAt: string;
+  lastMessage: string;
+  participants: string[];
+  state: TaskState;
+  draft: ConversationDraft | null;
+}
+
+const FILTERS: Array<{ key: Filter; label: string; match: (conversation: InboxConversation) => boolean; icon: ReactNode }> = [
   { key: 'all', label: '全部', match: () => true, icon: <Inbox size={13} strokeWidth={1.8} /> },
-  { key: 'awaiting_owner', label: '待确认', match: (task) => task.state === 'awaiting_owner', icon: <CircleAlert size={13} strokeWidth={1.8} /> },
-  { key: 'running', label: '执行中', match: (task) => task.state === 'running' || task.state === 'queued', icon: <LoaderCircle size={13} strokeWidth={1.8} /> },
-  { key: 'awaiting_review', label: '待验收', match: (task) => task.state === 'awaiting_review', icon: <ClipboardCheck size={13} strokeWidth={1.8} /> },
-  { key: 'completed', label: '已完成', match: (task) => task.state === 'completed', icon: <CheckCircle2 size={13} strokeWidth={1.8} /> },
-  { key: 'observations', label: '观察', match: () => false, icon: <Eye size={13} strokeWidth={1.8} /> },
+  { key: 'awaiting_owner', label: '待你决定', match: (conversation) => conversation.state === 'awaiting_owner', icon: <CircleAlert size={13} strokeWidth={1.8} /> },
+  { key: 'running', label: '处理中', match: (conversation) => conversation.state === 'running' || conversation.state === 'queued', icon: <LoaderCircle size={13} strokeWidth={1.8} /> },
+  { key: 'awaiting_review', label: '待你验收', match: (conversation) => conversation.state === 'awaiting_review', icon: <ClipboardCheck size={13} strokeWidth={1.8} /> },
+  { key: 'completed', label: '已处理', match: (conversation) => conversation.state === 'completed', icon: <CheckCircle2 size={13} strokeWidth={1.8} /> },
+  { key: 'observations', label: '群聊观察', match: () => false, icon: <Eye size={13} strokeWidth={1.8} /> },
 ];
 
 const TASK_SIDEBAR_KEY = 'lawliet-task-sidebar-width';
@@ -74,13 +98,6 @@ function stateIcon(state: TaskState): ReactNode {
   return <CircleAlert size={14} strokeWidth={2} />;
 }
 
-function badgeClass(task: Task): string {
-  if (task.state === 'completed') return 'sage';
-  if (task.state === 'failed') return 'blue';
-  if (task.risk_level === 'l2' || task.risk_level === 'l3' || task.risk_level === 'l4') return 'blue';
-  return 'neutral';
-}
-
 function formatTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
@@ -92,6 +109,127 @@ function displayTaskSender(task: Task): string {
   if (typeof name === 'string' && name.trim()) return name;
   return displayPerson(task.requester_id);
 }
+function riskExplanation(level: RiskLevel): string {
+  if (level === 'l0') return '不需要额外确认';
+  if (level === 'l1') return '低风险，但仍会保留记录';
+  if (level === 'l2') return '会对外产生影响，需要你确认';
+  if (level === 'l3') return '涉及重要决定，需要你处理';
+  return '禁止自动执行，只能人工确认';
+}
+
+function isInboxTask(task: Task): boolean {
+  const kind = task.metadata?.kind;
+  return task.deliverable_type === 'message_draft' || kind === 'system_notification';
+}
+
+function taskTimestamp(task: Task): number {
+  const value = task.metadata?.last_message_time ?? task.updated_at;
+  const parsed = new Date(String(value)).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function conversationKey(task: Task): string {
+  const id = task.metadata?.conversation_id;
+  return typeof id === 'string' && id.trim() ? id : 'task:' + task.task_id;
+}
+
+function conversationDisplayName(task: Task): string {
+  const name = task.metadata?.conversation_name;
+  if (typeof name === 'string' && name.trim()) return name;
+  return displayTaskSender(task);
+}
+
+function conversationState(tasks: Task[]): TaskState {
+  const priority: TaskState[] = [
+    'awaiting_owner',
+    'running',
+    'queued',
+    'awaiting_review',
+    'failed',
+    'proposed',
+    'blocked',
+    'completed',
+    'canceled',
+  ];
+  return priority.find((state) => tasks.some((task) => task.state === state)) ?? 'completed';
+}
+
+function conversationDraft(tasks: Task[]): ConversationDraft | null {
+  const candidates = tasks
+    .filter((task) => typeof task.metadata?.draft === 'string' || typeof task.metadata?.draft_status === 'string')
+    .sort((left, right) => {
+      const leftAt = new Date(String(left.metadata?.draft_at ?? left.updated_at)).getTime();
+      const rightAt = new Date(String(right.metadata?.draft_at ?? right.updated_at)).getTime();
+      return (Number.isNaN(rightAt) ? 0 : rightAt) - (Number.isNaN(leftAt) ? 0 : leftAt);
+    });
+  const task = candidates[0];
+  if (!task) return null;
+  const status = String(task.metadata?.draft_status ?? '');
+  const draftAt = new Date(String(task.metadata?.draft_at ?? task.updated_at)).getTime();
+  const latestAt = Math.max(...tasks.map(taskTimestamp));
+  const draftVersion = Number(task.metadata?.draft_conversation_version ?? 0);
+  const conversationVersion = Math.max(...tasks.map((item) => Number(item.metadata?.conversation_version ?? 0)));
+  const stale =
+    status === 'ready' &&
+    ((draftVersion > 0 && conversationVersion > 0 && draftVersion !== conversationVersion) ||
+      (Number.isFinite(draftAt) && latestAt > draftAt));
+  return {
+    content: String(task.metadata?.draft ?? ''),
+    status: stale ? 'stale' : status,
+    at: String(task.metadata?.draft_at ?? task.updated_at),
+    version: draftVersion,
+    model: String(task.metadata?.draft_model ?? ''),
+    contextMessages: Number(task.metadata?.draft_context_messages ?? 0),
+    styleSamples: Number(task.metadata?.draft_style_samples ?? 0),
+    relationshipContext: String(task.metadata?.draft_relationship_context ?? ''),
+  };
+}
+
+function conversationBadgeLabel(conversation: InboxConversation): string {
+  if (conversation.draft?.status === 'stale') return '草稿过期';
+  if (conversation.draft?.status === 'superseded') return '已回复';
+  return TASK_STATE_LABEL[conversation.state];
+}
+
+function conversationBadgeClass(conversation: InboxConversation): string {
+  if (conversation.draft?.status === 'stale') return 'blue';
+  if (conversation.draft?.status === 'superseded') return 'neutral';
+  return conversation.state === 'completed' ? 'sage' : 'neutral';
+}
+
+function groupInboxConversations(tasks: Task[]): InboxConversation[] {
+  const groups = new Map<string, Task[]>();
+  for (const task of tasks.filter(isInboxTask)) {
+    const key = conversationKey(task);
+    const current = groups.get(key) ?? [];
+    current.push(task);
+    groups.set(key, current);
+  }
+  return [...groups.entries()]
+    .map(([id, groupTasks]) => {
+      const sorted = [...groupTasks].sort((left, right) => taskTimestamp(left) - taskTimestamp(right));
+      const representative = sorted[sorted.length - 1];
+      const followUpTask = [...sorted]
+        .reverse()
+        .find((task) => Array.isArray(task.metadata?.follow_up_items) && task.metadata.follow_up_items.length > 0) ?? null;
+      const participants = [...new Set(sorted.map((task) => displayTaskSender(task)).filter(Boolean))];
+      return {
+        id,
+        name: conversationDisplayName(representative),
+        type: String(representative.metadata?.conversation_type ?? 'direct'),
+        tasks: sorted,
+        representative,
+        followUpTask,
+        latestAt: String(representative.metadata?.last_message_time ?? representative.updated_at),
+        lastMessage: String(representative.metadata?.last_message ?? representative.objective ?? ''),
+        participants,
+        state: conversationState(sorted),
+        draft: conversationDraft(sorted),
+      };
+    })
+    .sort((left, right) => taskTimestamp(right.representative) - taskTimestamp(left.representative));
+}
+
 function displayPerson(id: string): string {
   if (id === 'owner') return '我';
   if (id === 'colleague') return '同事';
@@ -165,7 +303,55 @@ function latestMessageScrollTarget(list: HTMLElement): { container: HTMLElement;
   return { container, top: container.scrollTop + latestRect.bottom - visibleBottom + 8 };
 }
 
-function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Task; refreshKey: number }) {
+function ConversationSummary({ task, messages, draftStatus, loading }: { task: Task; messages: TaskMessage[]; draftStatus: string | null; loading: boolean }) {
+  const lastSelfIndex = messages.reduce((last, message, index) => (message.is_self ? index : last), -1);
+  const unreplied = lastSelfIndex >= 0 ? messages.slice(lastSelfIndex + 1) : messages;
+  const participants = [...new Set(unreplied.map((message) => message.sender).filter(Boolean))];
+  const highlights = unreplied.slice(-3);
+  const relationshipContext = String(task.metadata?.draft_relationship_context ?? '');
+  const relationshipLabel =
+    relationshipContext === 'global'
+      ? '全局关系'
+      : relationshipContext.startsWith('group:')
+        ? '群内关系'
+        : relationshipContext || '未记录';
+
+  return (
+    <section className="conversation-summary" aria-label="未回复摘要">
+      <div className="conversation-summary-head">
+        <h3>
+          <Sparkles size={15} strokeWidth={1.8} />
+          未回复摘要
+        </h3>
+        <div className="conversation-summary-badges">
+          <span className="badge neutral">{loading && messages.length === 0 ? '读取中' : `${unreplied.length} 条`}</span>
+          {draftStatus === 'stale' ? <span className="badge blue">草稿已过期</span> : null}
+          {draftStatus === 'superseded' ? <span className="badge neutral">已回复</span> : null}
+        </div>
+      </div>
+      <div className="conversation-summary-meta">
+        <span>参与人：{participants.join('、') || '暂无'}</span>
+        <span>关系：{relationshipLabel}</span>
+      </div>
+      {loading && messages.length === 0 ? (
+        <div className="inline-empty">读取未回复摘要…</div>
+      ) : highlights.length > 0 ? (
+        <div className="conversation-summary-list">
+          {highlights.map((message, index) => (
+            <div className="conversation-summary-item" key={message.message_id || index}>
+              <span>{message.sender || '未知'}</span>
+              <p>{message.display_text || message.text || '（非文本消息）'}</p>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="inline-empty">本人回复之后暂无新的未回复消息。</div>
+      )}
+    </section>
+  );
+}
+
+function ConversationThread({ api, task, refreshKey, draftStatus }: { api: TwinApi; task: Task; refreshKey: number; draftStatus: string | null }) {
   const confirm = useConfirm();
   const toast = useToast();
   const conversationId =
@@ -467,6 +653,8 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
         </div>
       </div>
 
+      <ConversationSummary task={task} messages={messages} draftStatus={draftStatus} loading={loading} />
+
       {impact && (impact.profile_needs_review || impact.global_needs_review || impact.memories.length > 0) ? (
         <div className="conversation-warning" role="status">
           <CircleAlert size={13} strokeWidth={1.7} />
@@ -597,7 +785,27 @@ function ConversationThread({ api, task, refreshKey }: { api: TwinApi; task: Tas
                   ))}
                 </div>
               ) : null}
-              {!(message.display_text ?? message.text) && !message.images?.length ? (
+              {message.attachments?.length ? (
+                <div className="conversation-attachments">
+                  {message.attachments.map((attachment, attachmentIndex) => (
+                    <div
+                      className="conversation-attachment"
+                      key={`${attachment.file ?? attachment.remote_url ?? 'attachment'}-${attachmentIndex}`}
+                    >
+                      <Paperclip size={13} strokeWidth={1.8} />
+                      {attachment.file ? (
+                        <a {...mediaLink(api, attachment.file, toast)} title={attachment.alt || '打开附件'}>
+                          {attachment.alt || '附件'}
+                        </a>
+                      ) : (
+                        <span>{attachment.alt || '附件不可用'}</span>
+                      )}
+                      <span className="badge neutral">{attachment.kind || '文件'}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {!(message.display_text ?? message.text) && !message.images?.length && !message.attachments?.length ? (
                 <div className="conversation-bubble-text">（非文本消息）</div>
               ) : null}
             </div>
@@ -612,17 +820,14 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   const toast = useToast();
   const [filter, setFilter] = useState<Filter>('awaiting_owner');
   const [busy, setBusy] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
   const [noisePrompt, setNoisePrompt] = useState<{ conversationId: string; conversationName: string; taskCount: number } | null>(null);
   const [noising, setNoising] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [replyOpen, setReplyOpen] = useState(true);
-  const [executePrompt, setExecutePrompt] = useState('');
-  const [sandbox, setSandbox] = useState<'read_only' | 'workspace_write' | 'danger_full_access'>('workspace_write');
-  const [dangerOpen, setDangerOpen] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [draftMeta, setDraftMeta] = useState<{ model: string; contextMessages: number; styleSamples: number; relationshipContext: string } | null>(null);
   const [feedbackVerdict, setFeedbackVerdict] = useState<'like' | 'not_like' | null>(null);
+  const [feedbackSent, setFeedbackSent] = useState(false);
   const [threadRefreshKey, setThreadRefreshKey] = useState(0);
   const [observations, setObservations] = useState<Observation[]>([]);
   const [obsLoading, setObsLoading] = useState(false);
@@ -634,6 +839,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const sidebarDrag = useRef<{ startX: number; startWidth: number } | null>(null);
   const sidebarWidthRef = useRef(sidebarWidth);
+  const takeoverTasks = useRef(new Set<string>());
 
   function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
     sidebarDrag.current = { startX: event.clientX, startWidth: sidebarWidth };
@@ -676,41 +882,50 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     if (filter === 'observations') void loadObservations();
   }, [filter, loadObservations]);
 
+  const inboxTasks = useMemo(() => tasks.filter(isInboxTask), [tasks]);
+  const conversations = useMemo(() => groupInboxConversations(tasks), [tasks]);
   const filtered = useMemo(() => {
     const entry = FILTERS.find((item) => item.key === filter) ?? FILTERS[0];
-    const matched = tasks.filter(entry.match);
+    const matched = conversations.filter(entry.match);
     const needle = query.trim().toLowerCase();
     if (!needle) return matched;
-    return matched.filter((task) => `${task.title} ${displayTaskSender(task)}`.toLowerCase().includes(needle));
-  }, [tasks, filter, query]);
+    return matched.filter((conversation) =>
+      [conversation.name, conversation.lastMessage, ...conversation.participants]
+        .join(' ')
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [conversations, filter, query]);
 
-  const selected = useMemo(() => tasks.find((task) => task.task_id === selectedId) ?? filtered[0] ?? null, [tasks, filtered, selectedId]);
+  const selectedGroup = useMemo(
+    () => conversations.find((conversation) => conversation.tasks.some((task) => task.task_id === selectedId)) ?? filtered[0] ?? null,
+    [conversations, filtered, selectedId],
+  );
+  const selected = selectedGroup?.representative ?? null;
   const selectedConversation = taskConversation(selected);
 
   useEffect(() => {
-    if (!selectedId && filtered[0]) onSelect(filtered[0].task_id);
-  }, [filtered, selectedId, onSelect]);
+    if (selectedGroup && selectedGroup.representative.task_id !== selectedId) {
+      onSelect(selectedGroup.representative.task_id);
+    }
+  }, [onSelect, selectedGroup, selectedId]);
 
   useEffect(() => {
-    const draft = selected?.metadata?.draft;
-    setReplyText(typeof draft === 'string' ? draft : '');
+    setReplyText(selectedGroup?.draft?.content ?? '');
     setDraftMeta(null);
     setFeedbackVerdict(null);
+    setFeedbackSent(false);
     setReplyOpen(true);
-    setExecutePrompt(selected ? `${selected.objective}` : '');
-  }, [selected?.task_id, selected?.metadata?.draft]);
+  }, [selectedGroup?.draft?.content, selectedGroup?.representative.task_id]);
 
-  const draftStatus =
-    selected && typeof selected.metadata?.draft_status === 'string'
-      ? selected.metadata.draft_status
-      : null;
+  const draftStatus = selectedGroup?.draft?.status ?? null;
   const autoDraftMeta =
-    draftStatus === 'ready' && selected
+    draftStatus === 'ready' && selectedGroup?.draft
       ? {
-          model: String(selected.metadata?.draft_model ?? ''),
-          contextMessages: Number(selected.metadata?.draft_context_messages ?? 0),
-          styleSamples: Number(selected.metadata?.draft_style_samples ?? 0),
-          relationshipContext: String(selected.metadata?.draft_relationship_context ?? ''),
+          model: selectedGroup.draft.model,
+          contextMessages: selectedGroup.draft.contextMessages,
+          styleSamples: selectedGroup.draft.styleSamples,
+          relationshipContext: selectedGroup.draft.relationshipContext,
         }
       : null;
   const shownDraftMeta = draftMeta ?? autoDraftMeta;
@@ -727,6 +942,14 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     } finally {
       setBusy(false);
     }
+  }
+
+  function markManualTakeover() {
+    if (!selected || takeoverTasks.current.has(selected.task_id)) return;
+    takeoverTasks.current.add(selected.task_id);
+    void api.takeoverTask(selected.task_id).catch(() => {
+      takeoverTasks.current.delete(selected.task_id);
+    });
   }
 
   async function generateDraft() {
@@ -749,7 +972,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     }
   }
   async function sendReply() {
-    if (!selected || !replyText.trim() || busy) return;
+    if (!selected || !replyText.trim() || busy || draftStatus === 'stale' || draftStatus === 'superseded') return;
     setBusy(true);
     try {
       const result = await api.reply(selected.task_id, replyText.trim());
@@ -765,15 +988,15 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     }
   }
 
-  async function sendFeedback(verdict: 'like' | 'not_like') {
+  async function sendFeedback(verdict: 'like' | 'not_like', reason?: string) {
     if (!selected) return;
     try {
-      await api.relationshipFeedback(
-        selected.task_id,
-        verdict,
-        typeof selected.metadata?.sent_content === 'string' ? selected.metadata.sent_content : undefined,
-      );
+      const content = reason
+        ? `${reason}：${typeof selected.metadata?.sent_content === 'string' ? selected.metadata.sent_content : ''}`
+        : typeof selected.metadata?.sent_content === 'string' ? selected.metadata.sent_content : undefined;
+      await api.relationshipFeedback(selected.task_id, verdict, content);
       setFeedbackVerdict(verdict);
+      setFeedbackSent(true);
       toast(verdict === 'like' ? '已记录：这条像我。' : '已记录：这条不像我。');
     } catch (error) {
       toast(error instanceof Error ? error.message : '反馈保存失败');
@@ -800,7 +1023,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
     }
   }
   function openNoisePrompt(conversationId: string, conversationName: string) {
-    const taskCount = tasks.filter(
+    const taskCount = inboxTasks.filter(
       (task) =>
         task.metadata?.conversation_id === conversationId &&
         ['proposed', 'awaiting_owner', 'queued'].includes(task.state),
@@ -826,51 +1049,34 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
       setNoising(false);
     }
   }
-  async function execute() {
-    if (!selected || !executePrompt.trim() || busy) return;
-    setBusy(true);
-    try {
-      await api.execute(selected.task_id, executePrompt.trim(), sandbox);
-      toast('Agent 已执行，任务进入待验收。');
-      onRefresh();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '执行失败');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <>
       <div
         className={`task-layout${resizingSidebar ? ' resizing' : ''}`}
         style={{ '--task-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
       >
-        <section className="panel task-queue stagger-in">
-          <div className="queue-head">
-            <div className="queue-title">
-              <div className="queue-title-main">
+        <section className="panel inbox-queue stagger-in">
+          <div className="inbox-queue-head">
+            <div className="inbox-queue-title">
+              <div className="inbox-queue-title-main">
                 <Inbox size={14} strokeWidth={1.8} />
-                <h2>{filter === 'observations' ? '观察' : '任务队列'}</h2>
-                <span className="queue-count">{filter === 'observations' ? observations.length : filtered.length}</span>
+                <h2>{filter === 'observations' ? '群聊观察' : '收件箱'}</h2>
+                <span className="inbox-queue-count">{filter === 'observations' ? observations.length : filtered.length}</span>
               </div>
-              <button className="icon-btn task-queue-add" type="button" title="新建任务" aria-label="新建任务" onClick={() => setCreateOpen(true)}>
-                <Plus size={15} strokeWidth={1.9} />
-              </button>
             </div>
             {filter !== 'observations' ? (
-              <label className="queue-search">
+              <label className="inbox-queue-search">
                 <Search size={13} strokeWidth={1.8} />
                 <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索任务" aria-label="搜索任务" />
               </label>
             ) : null}
-            <div className="queue-filters">
+            <div className="inbox-queue-filters">
               {FILTERS.map((item) => {
-                const count = tasks.filter(item.match).length;
+                const count = item.key === 'observations' ? observations.length : conversations.filter(item.match).length;
                 return (
                   <button
                     key={item.key}
-                    className={`queue-filter${filter === item.key ? ' active' : ''}`}
+                    className={`inbox-queue-filter${filter === item.key ? ' active' : ''}`}
                     type="button"
                     onClick={() => setFilter(item.key)}
                   >
@@ -881,7 +1087,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
               })}
             </div>
           </div>
-          <div className="task-list">
+          <div className="inbox-list">
             {filter === 'observations' ? (
               obsLoading ? (
                 <div className="empty-state compact">读取观察…</div>
@@ -892,7 +1098,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   <article className="observation-card" key={obs.id}>
                     <div className="observation-head">
                       <span className="badge neutral">{obs.reason}</span>
-                      <span className="task-meta">
+                      <span className="inbox-observation-meta">
                         {obs.conversation_name} · {obs.sender} · {formatTime(obs.created_at)}
                       </span>
                     </div>
@@ -924,27 +1130,30 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 <span>{query.trim() ? '没有匹配的任务' : '暂无任务'}</span>
               </div>
             ) : (
-              filtered.map((task) => (
+              filtered.map((conversation) => (
                 <button
-                  key={task.task_id}
-                  className={`task-row state-${task.state}${selected?.task_id === task.task_id ? ' active' : ''}`}
+                  key={conversation.id}
+                  className={`inbox-row state-${conversation.state}${selectedGroup?.id === conversation.id ? ' active' : ''}`}
                   type="button"
-                  onClick={() => onSelect(task.task_id)}
+                  onClick={() => onSelect(conversation.representative.task_id)}
                 >
-                  <span className="task-row-icon">{stateIcon(task.state)}</span>
-                  <span className="task-row-main">
-                    <span className="task-title" title={task.title}>{task.title}</span>
-                    <span className="task-meta">
-                      {displayTaskSender(task)} · {formatTime(task.updated_at)}
+                  <span className="inbox-row-icon">{stateIcon(conversation.state)}</span>
+                  <span className="inbox-row-main">
+                    <span className="inbox-row-title" title={conversation.name}>{conversation.name}</span>
+                    <span className="inbox-row-meta">
+                      {conversation.participants.join('、')} · {formatTime(conversation.latestAt)}
                     </span>
                   </span>
-                  <span className="task-row-side">
-                    {task.metadata?.draft_status === 'ready' ? (
-                      <span className="task-draft-dot" title="AI 草稿已就绪" aria-label="AI 草稿已就绪" />
+                  <span className="inbox-row-side">
+                    {conversation.draft?.status === 'ready' ? (
+                      <span className="inbox-row-draft-dot" title="AI 草稿已就绪" aria-label="AI 草稿已就绪" />
                     ) : null}
-                    <span className={`badge ${badgeClass(task)}`}>{TASK_STATE_LABEL[task.state]}</span>
+                    {conversation.draft?.status === 'stale' ? (
+                      <span className="inbox-row-draft-dot stale" title="有新消息，草稿已过期" aria-label="草稿已过期" />
+                    ) : null}
+                    <span className={`badge ${conversationBadgeClass(conversation)}`}>{conversationBadgeLabel(conversation)}</span>
                   </span>
-                  <ChevronRight className="row-chevron" size={13} strokeWidth={1.8} />
+                  <ChevronRight className="inbox-row-chevron" size={13} strokeWidth={1.8} />
                 </button>
               ))
             )}
@@ -978,17 +1187,17 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                     <span className="detail-separator">·</span>
                     <span>{formatTime(selected.updated_at)}</span>
                   </div>
-                  <h2>{selected.title}</h2>
+                  <h2>{selectedGroup?.name ?? selected.title}</h2>
                 </div>
               </div>
 
               <div className="detail-meta">
                 <div>
-                  <div className="meta-label">发起人</div>
-                  <div className="meta-value">{displayTaskSender(selected)}</div>
+                  <div className="meta-label">参与人</div>
+                  <div className="meta-value">{selectedGroup?.participants.join('、') || displayTaskSender(selected)}</div>
                 </div>
                 <div>
-                  <div className="meta-label">交付物</div>
+                  <div className="meta-label">产出</div>
                   <div className="meta-value">{DELIVERABLE_LABEL[selected.deliverable_type]}</div>
                 </div>
                 <div>
@@ -996,8 +1205,8 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   <div className="meta-value">{formatTime(selected.updated_at)}</div>
                 </div>
                 <div>
-                  <div className="meta-label">风险</div>
-                  <div className="meta-value">{RISK_LABEL[selected.risk_level]}</div>
+                  <div className="meta-label">为什么要确认</div>
+                  <div className="meta-value">{riskExplanation(selected.risk_level)}</div>
                 </div>
               </div>
 
@@ -1016,12 +1225,15 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 </div>
               </div>
 
+              <FollowUpPanel api={api} task={selectedGroup?.followUpTask ?? selected} onRefresh={onRefresh} />
+
               {taskConversation(selected) ? (
                 <ConversationThread
                   key={selected.task_id}
                   api={api}
                   task={selected}
                   refreshKey={threadRefreshKey}
+                  draftStatus={draftStatus}
                 />
               ) : null}
 
@@ -1112,41 +1324,6 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   </button>
                 </div>
               ) : null}
-              {selected.deliverable_type !== 'message_draft' && selected.state !== 'completed' && selected.state !== 'canceled' ? (
-                <div className="detail-block detail-agent-block">
-                  <h3><Bot size={15} strokeWidth={1.8} />交给 Agent 执行</h3>
-                  <textarea
-                    className="field-area"
-                    rows={4}
-                    value={executePrompt}
-                    onChange={(event) => setExecutePrompt(event.target.value)}
-                  />
-                  <div className="field-row">
-                    <label className="field-label">
-                      沙箱
-                      <select
-                        className="field-select"
-                        value={sandbox}
-                        onChange={(event) => {
-                          const value = event.target.value as typeof sandbox;
-                          if (value === 'danger_full_access') setDangerOpen(true);
-                          else setSandbox(value);
-                        }}
-                      >
-                        <option value="read_only">只读</option>
-                        <option value="workspace_write">隔离工作区</option>
-                        <option value="danger_full_access">完全访问（高级）</option>
-                      </select>
-                    </label>
-                  </div>
-                  <div className="detail-actions">
-                    <button className="button primary" type="button" disabled={busy || !executePrompt.trim()} onClick={execute}>
-                      <Play size={14} strokeWidth={2} />
-                      开始执行
-                    </button>
-                  </div>
-                </div>
-              ) : null}
               </div>
 
               <div className="detail-bottom-stack">
@@ -1162,13 +1339,17 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                       <Send size={13} strokeWidth={1.8} />
                       <span className="reply-dock-title">代我回复</span>
                       <span className="reply-dock-preview">
-                        {replyText.trim()
-                          ? replyText.trim()
-                          : draftStatus === 'generating'
-                            ? 'AI 正在生成草稿…'
-                            : draftStatus === 'failed'
-                              ? '草稿生成失败'
-                              : '尚未填写'}
+                        {draftStatus === 'stale'
+                          ? '有新消息，草稿已过期'
+                          : draftStatus === 'superseded'
+                            ? '本人已回复，旧草稿已失效'
+                            : replyText.trim()
+                              ? replyText.trim()
+                              : draftStatus === 'generating' || draftStatus === 'pending'
+                                ? 'AI 正在生成草稿…'
+                                : draftStatus === 'failed'
+                                  ? '草稿生成失败'
+                                  : '尚未填写'}
                       </span>
                       <span className="reply-dock-toggle">
                         {replyOpen ? '收起' : '展开'}
@@ -1189,11 +1370,26 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                           rows={3}
                           value={replyText}
                           placeholder="输入回复内容…"
-                          onChange={(event) => setReplyText(event.target.value)}
+                          onChange={(event) => {
+                            setReplyText(event.target.value);
+                            markManualTakeover();
+                          }}
                         />
-                        {draftStatus === 'generating' ? (
+                        {draftStatus === 'generating' || draftStatus === 'pending' ? (
                           <div className="draft-meta">
                             <span className="badge neutral">AI 正在生成草稿…</span>
+                          </div>
+                        ) : null}
+                        {draftStatus === 'stale' ? (
+                          <div className="draft-meta">
+                            <span className="badge blue">草稿已过期</span>
+                            <span>会话有新消息，请重新生成后再发送。</span>
+                          </div>
+                        ) : null}
+                        {draftStatus === 'superseded' ? (
+                          <div className="draft-meta">
+                            <span className="badge neutral">本人已回复</span>
+                            <span>旧草稿仅保留历史，不再允许发送。</span>
                           </div>
                         ) : null}
                         {shownDraftMeta ? (
@@ -1213,6 +1409,12 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                             ) : null}
                           </div>
                         ) : null}
+                        {typeof selected.metadata?.auto_reply_status === 'string' ? (
+                          <div className="draft-meta">
+                            <span className="badge neutral">自动回复：{selected.metadata.auto_reply_status === 'sent' ? '已发送' : selected.metadata.auto_reply_status === 'waiting' ? '等待中' : selected.metadata.auto_reply_status === 'held' ? '已停下' : '已接管'}</span>
+                            {typeof selected.metadata?.auto_reply_stop_reason === 'string' ? <span>{selected.metadata.auto_reply_stop_reason}</span> : null}
+                          </div>
+                        ) : null}
                         {draftStatus === 'failed' ? (
                           <div className="draft-meta">
                             <span className="badge blue">草稿生成失败</span>
@@ -1222,9 +1424,9 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                         <div className="detail-actions">
                           <button className="button" type="button" disabled={drafting} onClick={generateDraft}>
                             {drafting ? <LoaderCircle className="spin" size={14} strokeWidth={2} /> : <Sparkles size={14} strokeWidth={1.8} />}
-                            {drafting ? '生成中…' : shownDraftMeta ? '重新生成' : '生成草稿'}
+                            {drafting ? '生成中…' : shownDraftMeta || draftStatus === 'stale' || draftStatus === 'superseded' ? '重新生成草稿' : '生成草稿'}
                           </button>
-                          <button className="button primary" type="button" disabled={busy || !replyText.trim()} onClick={sendReply}>
+                          <button className="button primary" type="button" disabled={busy || !replyText.trim() || draftStatus === 'stale' || draftStatus === 'superseded'} onClick={sendReply}>
                             <Send size={14} strokeWidth={1.8} />
                             发送并回读
                           </button>
@@ -1243,11 +1445,28 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                               <button
                                 className={`button small${feedbackVerdict === 'not_like' ? ' primary' : ''}`}
                                 type="button"
-                                onClick={() => void sendFeedback('not_like')}
+                                onClick={() => {
+                                  setFeedbackVerdict('not_like');
+                                  setFeedbackSent(false);
+                                }}
                               >
                                 不像
                               </button>
                             </div>
+                            {feedbackVerdict === 'not_like' && !feedbackSent ? (
+                              <div className="feedback-buttons">
+                                {['太长', '太正式', '太像客服', '不是我会说的', '内容不对'].map((reason) => (
+                                  <button
+                                    key={reason}
+                                    className="button small ghost"
+                                    type="button"
+                                    onClick={() => void sendFeedback('not_like', reason)}
+                                  >
+                                    {reason}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>
@@ -1259,7 +1478,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                   <>
                     <button className="button primary" type="button" disabled={busy} onClick={() => run('approve')}>
                       <Check size={14} strokeWidth={2} />
-                      批准并排队
+                      同意并处理
                     </button>
                     <button className="button" type="button" disabled={busy} onClick={() => run('reject')}>
                       <X size={14} strokeWidth={2} />
@@ -1270,24 +1489,24 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
                 {selected.state === 'queued' ? (
                   <button className="button primary" type="button" disabled={busy} onClick={() => run('start')}>
                     <Play size={14} strokeWidth={2} />
-                    开始执行
+                    开始处理
                   </button>
                 ) : null}
                 {selected.state === 'running' ? (
                   <button className="button primary" type="button" disabled={busy} onClick={() => run('submit')}>
                     <ClipboardCheck size={14} strokeWidth={2} />
-                    提交验收
+                    我已完成，请确认
                   </button>
                 ) : null}
                 {selected.state === 'awaiting_review' ? (
                   <>
                     <button className="button primary" type="button" disabled={busy} onClick={() => run('verify')}>
                       <Check size={14} strokeWidth={2} />
-                      验收通过
+                      确认完成
                     </button>
                     <button className="button" type="button" disabled={busy} onClick={() => run('reject')}>
                       <Ban size={14} strokeWidth={2} />
-                      驳回
+                      重做
                     </button>
                   </>
                 ) : null}
@@ -1315,29 +1534,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
         </aside>
       </div>
 
-      <CreateTaskModal
-        open={createOpen}
-        api={api}
-        onClose={() => setCreateOpen(false)}
-        onCreated={() => {
-          setCreateOpen(false);
-          onRefresh();
-        }}
-      />
 
-      <Modal
-        open={dangerOpen}
-        title="开启完全访问"
-        confirmLabel="验证并开启"
-        onCancel={() => setDangerOpen(false)}
-        onConfirm={() => {
-          setSandbox('danger_full_access');
-          setDangerOpen(false);
-          toast('完全访问仅对本次任务生效，高风险动作仍需确认。');
-        }}
-      >
-        <p>完全访问允许 Agent 读取任意目录并执行系统命令。它只对当前任务生效，任务结束后自动收回。</p>
-      </Modal>
 
       <Modal
         open={noisePrompt !== null}
@@ -1362,21 +1559,21 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh }: TasksProp
 
 function actionLabel(action: string): string {
   const labels: Record<string, string> = {
-    approve: '批准并排队',
-    start: '开始执行',
-    submit: '提交验收',
-    verify: '验收通过',
+    approve: '同意并处理',
+    start: '开始处理',
+    submit: '我已完成，请确认',
+    verify: '确认完成',
     reject: '拒绝',
     cancel: '取消任务',
   };
   return labels[action] ?? action;
 }
 
-function CreateTaskModal({ open, api, onClose, onCreated }: { open: boolean; api: TwinApi; onClose: () => void; onCreated: () => void }) {
+export function CreateTaskModal({ open, api, onClose, onCreated, defaultDeliverable = 'message_draft' }: { open: boolean; api: TwinApi; onClose: () => void; onCreated: () => void; defaultDeliverable?: DeliverableType }) {
   const toast = useToast();
   const [title, setTitle] = useState('');
   const [objective, setObjective] = useState('');
-  const [deliverable, setDeliverable] = useState<DeliverableType>('message_draft');
+  const [deliverable, setDeliverable] = useState<DeliverableType>(defaultDeliverable);
   const [risk, setRisk] = useState<RiskLevel>('l1');
   const [busy, setBusy] = useState(false);
 

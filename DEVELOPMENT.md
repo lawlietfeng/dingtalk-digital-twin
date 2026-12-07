@@ -1,7 +1,7 @@
 # 开发说明
 
 状态：当前事实
-最后核对：2026-11-30
+最后核对：2026-12-01
 
 ## 当前状态
 
@@ -11,7 +11,7 @@
 
 - Rust workspace、本地 HTTP + WebSocket 服务
 - 安装令牌鉴权、CORS、回环地址访问
-- 任务状态机、JSON 持久化、审批 / 验收 / 取消
+- 任务状态机、SQLCipher 持久化、审批 / 验收 / 取消
 - 消息闭环：收到消息 → 风险判断 → 提案 → 主人批准 → 标记已读 → 发送 → 回读 → 验收
 - 风险引擎和风险规则编辑、AI 体检
 - Codex 检测、任务执行和 JSONL 结果解析
@@ -26,7 +26,7 @@
 - 文档读取 / 新建 / 更新
 - 钉盘列表 / 上传 / 下载
 - AI 表格 Base 列表和记录增 / 改 / 删
-- 备份导出、噪音任务清理、开机自启、托盘提醒
+- 当前账号加密分卷导出/增量导入、噪音任务清理、开机自启、托盘提醒
 - 多企业账号单活切换、账号级数据隔离、登录/退出/删除数据
 - DWS 监听 24 小时补偿、30 天去重、指数退避和授权失效事件
 - 工具页 DWS 版本检查、升级、只读烟测和回滚
@@ -34,7 +34,7 @@
 - 写操作审批与审计后端
 - 交付物、证据和任务验收门禁
 - Agent 流式 JSONL 事件、取消、超时和 diff / 测试证据
-- 密码短语加密备份、列表、恢复和手动删除
+- SQLCipher 账号主库、AES-256-GCM 媒体、FTS5 当前账号搜索、媒体目录迁移和清理；主人已验收（2026-12-01）
 - 从聊天学习记忆候选、确认、忽略、关系/上下文/路径查询、Q1-Q10 查询、冲突处理和手动删除
 - 30 分钟限时完全访问授权和撤销
 - Tauri CSP 已收紧，安装令牌在 Windows 使用 DPAPI、macOS 使用 `0600` 文件权限保护
@@ -145,7 +145,7 @@ npm run build
 npm run lint
 ```
 
-`npm run test:coverage` 可生成前端覆盖率报告。当前基线为 Rust 110 项、前端 51 项。
+`npm run test:coverage` 可生成前端覆盖率报告。当前基线为 Rust 135 项、前端 59 项。
 
 v0.2 自动验证：
 
@@ -195,20 +195,24 @@ v0.2 实际目录：
 ```text
 install-token
 model.json
+storage.json
+media/
+  <匿名账号ID>/
+    YYYY/
+      MM/
+        <内容哈希>.enc
 profiles/
   <corpId>_<userId>/
-    tasks.json
-    memory.json
-    settings.json
-    persona.json
-    persona_bootstrap.json
-    observations.json
-    risk_rules.json
-    approvals.json
-    audit.jsonl
+    data.sqlite
+    data.sqlite-wal
+    data.sqlite-shm
+    .storage-key        # 系统钥匙串不可用时的兜底密钥文件
+    work/workspaces/
 ```
 
-`install-token` 和 `model.json` 全局共享，其余数据按账号隔离。
+`install-token`、`model.json`、`storage.json` 和全局媒体根目录共享，其余账号数据按 profile 隔离。
+
+升级时自动把旧 JSON、聊天缓存、审计和明文媒体迁移到 SQLCipher/加密媒体库；校验成功后删除旧明文。迁移失败保留旧数据。
 
 当前安装令牌是本地文件：Windows 使用 DPAPI，macOS 使用 `0600` 权限；仍不是系统密钥库。
 

@@ -1,28 +1,29 @@
 import { commandShortcut, isMac, pageShortcut } from '../lib/desktop';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pause, Play, Search, Wifi, WifiOff } from 'lucide-react';
+import { Inbox, Pause, Play, Search, Wifi, WifiOff } from 'lucide-react';
 import type { ProfileSummary } from '../lib/types';
 import { CommandPalette } from './CommandPalette';
-import { AgentIcon, AuditIcon, DashboardIcon, MemoryIcon, MoonIcon, SunIcon, TasksIcon, ToolsIcon } from './Icons';
+import { DashboardIcon, MemoryIcon, MoonIcon, SunIcon, TasksIcon, ToolsIcon } from './Icons';
 
-export type PageKey = 'dashboard' | 'tasks' | 'memory' | 'agents' | 'audit' | 'tools';
+export type PageKey = 'dashboard' | 'inbox' | 'tasks' | 'memory' | 'automation' | 'agents' | 'audit' | 'tools';
 
 const PAGE_META: Record<PageKey, { eyebrow: string; title: string }> = {
-  dashboard: { eyebrow: '今日概览', title: '工作台' },
-  tasks: { eyebrow: '任务中心', title: '任务与确认' },
-  memory: { eyebrow: '长期记忆', title: '记忆与关系' },
+  dashboard: { eyebrow: '今天', title: '今天' },
+  inbox: { eyebrow: '消息与草稿', title: '收件箱' },
+  tasks: { eyebrow: '正式任务与执行', title: '任务' },
+  memory: { eyebrow: '表达与关系', title: '我的表达' },
+  automation: { eyebrow: '开关与执行', title: '自动化' },
   agents: { eyebrow: '执行层', title: '智能体与权限' },
   audit: { eyebrow: '可追溯性', title: '审计与设置' },
   tools: { eyebrow: '工具与数据', title: '工具' },
 };
 
 const NAV: Array<{ key: PageKey; label: string; icon: ReactNode }> = [
-  { key: 'dashboard', label: '首页', icon: <DashboardIcon /> },
+  { key: 'dashboard', label: '今天', icon: <DashboardIcon /> },
+  { key: 'inbox', label: '收件箱', icon: <Inbox /> },
   { key: 'tasks', label: '任务', icon: <TasksIcon /> },
-  { key: 'memory', label: '记忆', icon: <MemoryIcon /> },
-  { key: 'agents', label: '智能体', icon: <AgentIcon /> },
-  { key: 'audit', label: '审计', icon: <AuditIcon /> },
-  { key: 'tools', label: '工具', icon: <ToolsIcon /> },
+  { key: 'memory', label: '我的表达', icon: <MemoryIcon /> },
+  { key: 'automation', label: '自动化', icon: <ToolsIcon /> },
 ];
 
 interface AppShellProps {
@@ -36,6 +37,8 @@ interface AppShellProps {
   liveLabel: string;
   dwsReady: boolean;
   modelReady: boolean;
+  autoReplyEnabled: boolean;
+  groupAutoReplyEnabled: boolean;
   profiles: ProfileSummary[];
   activeProfile: string | null;
   profileBusy: boolean;
@@ -58,6 +61,8 @@ export function AppShell({
   liveLabel,
   dwsReady,
   modelReady,
+  autoReplyEnabled,
+  groupAutoReplyEnabled,
   profiles,
   activeProfile,
   profileBusy,
@@ -82,7 +87,7 @@ export function AppShell({
         return;
       }
       const pageModifier = isMac ? event.metaKey && !event.altKey : event.altKey && !event.metaKey;
-      if (pageModifier && !event.ctrlKey && !event.shiftKey && /^Digit[1-6]$/.test(event.code)) {
+      if (pageModifier && !event.ctrlKey && !event.shiftKey && /^Digit[1-5]$/.test(event.code)) {
         const target = NAV[Number(event.code.slice(-1)) - 1];
         if (target) {
           event.preventDefault();
@@ -151,6 +156,14 @@ export function AppShell({
               >
                 <Search size={15} strokeWidth={1.8} />
               </button>
+              <span className={`badge ${autoReplyEnabled ? 'sage' : 'neutral'}`}>
+                自动回复 {autoReplyEnabled ? '开启' : '关闭'}
+              </span>
+              {autoReplyEnabled ? (
+                <span className={`badge ${groupAutoReplyEnabled ? 'sage' : 'neutral'}`}>
+                  群聊 {groupAutoReplyEnabled ? '开启' : '关闭'}
+                </span>
+              ) : null}
               <button
                 className={`status-chip${!live ? ' offline' : paused ? ' paused' : ''}`}
                 type="button"

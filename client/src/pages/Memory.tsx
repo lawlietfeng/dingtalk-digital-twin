@@ -533,6 +533,7 @@ export function Memory({ data, api, theme, onRefresh }: MemoryProps) {
           <PersonaPanel
             api={api}
             nodes={nodes}
+            tasks={data.tasks}
             initialConversationId={typeof selected?.properties?.conversation_id === 'string' ? selected.properties.conversation_id : ''}
             onRefreshNodes={initialize}
             onBack={() => setView('graph')}

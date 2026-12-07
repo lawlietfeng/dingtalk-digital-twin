@@ -1,7 +1,9 @@
+use crate::storage::JsonStore;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 use std::sync::RwLock;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -11,31 +13,34 @@ struct ListenerState {
 }
 
 pub struct ListenerStateStore {
-    path: PathBuf,
+    store: JsonStore,
     state: RwLock<ListenerState>,
 }
 
 impl ListenerStateStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let state = std::fs::read_to_string(&path)
+        Self::from_store(JsonStore::file(path))
+    }
+
+    pub fn from_store(store: JsonStore) -> Self {
+        let state = store
+            .read()
             .ok()
-            .and_then(|raw| serde_json::from_str::<ListenerState>(&raw).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_slice::<ListenerState>(&raw).ok())
             .unwrap_or_default();
         Self {
-            path,
+            store,
             state: RwLock::new(state),
         }
     }
 
     fn persist(&self, state: &ListenerState) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let payload = serde_json::to_vec_pretty(state).map_err(|error| error.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 

@@ -1,7 +1,6 @@
 import type {
   AgentInfo,
   ApiEnvelope,
-  BackupInfo,
   ApprovalRecord,
   AuditRecord,
   ApiErrorEnvelope,
@@ -16,6 +15,12 @@ import type {
   NoiseRule,
   PersonaBootstrap,
   PersonaBundle,
+  PersonaVersionSummary,
+  StyleSample,
+  SimulationSession,
+  RegressionCase,
+  RegressionRunResult,
+  SimulationScenarioSuggestion,
   RiskRule,
   Settings,
   MemoryAskResult,
@@ -32,8 +37,20 @@ import type {
   RelationshipReviewItem,
   RelationshipState,
   ServiceStatus,
+  StorageCleanupResult,
+  StorageInfo,
+  StorageExportInfo,
+  StorageImportInfo,
+  StorageSearchResult,
   Task,
   TaskMessagePage,
+  AutoReplyPolicyView,
+  AutoReplyProfileConfig,
+  AutoReplyAttempt,
+  SharedAutoReplyPolicy,
+  AutoReplyTargetOverride,
+  TaskExecutionPlan,
+  FollowUpItem,
   LearningChoice,
   LearningImpact,
   TaskState,
@@ -167,6 +184,174 @@ export class TwinApi {
     );
   }
 
+  calibrationDraft(scenario: string, conversationId?: string): Promise<{ draft: string; model: string }> {
+    return this.request<{ draft: string; model: string }>('/api/v1/persona/calibration/draft', {
+      method: 'POST',
+      body: JSON.stringify({ scenario, conversation_id: conversationId || null }),
+    });
+  }
+
+  saveCalibrationSample(text: string, conversationId?: string): Promise<{ saved: boolean; style_sample_count: number }> {
+    return this.request<{ saved: boolean; style_sample_count: number }>('/api/v1/persona/calibration/samples', {
+      method: 'POST',
+      body: JSON.stringify({ text, conversation_id: conversationId || null }),
+    });
+  }
+
+  styleSamples(conversationId?: string): Promise<StyleSample[]> {
+    const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : '';
+    return this.request<StyleSample[]>(`/api/v1/persona/style-samples${query}`);
+  }
+
+  deleteStyleSample(sampleId: string): Promise<{ removed: boolean }> {
+    return this.request<{ removed: boolean }>(
+      `/api/v1/persona/style-samples/${encodeURIComponent(sampleId)}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  personaVersions(): Promise<PersonaVersionSummary[]> {
+    return this.request<PersonaVersionSummary[]>('/api/v1/persona/versions');
+  }
+
+  listSimulations(): Promise<SimulationSession[]> {
+    return this.request<SimulationSession[]>('/api/v1/persona/simulations');
+  }
+
+  generateSimulationScenarios(input: {
+    target_id: string;
+    target_name: string;
+    conversation_id: string;
+    current_scenario?: string;
+  }): Promise<SimulationScenarioSuggestion[]> {
+    return this.request<SimulationScenarioSuggestion[]>('/api/v1/persona/simulations/scenarios', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  createSimulation(input: {
+    target_id: string;
+    target_name: string;
+    conversation_id: string;
+    scenario: string;
+    default_turns?: number;
+    max_turns?: number;
+  }): Promise<SimulationSession> {
+    return this.request<SimulationSession>('/api/v1/persona/simulations', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getSimulation(simulationId: string): Promise<SimulationSession> {
+    return this.request<SimulationSession>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}`,
+    );
+  }
+
+  deleteSimulation(simulationId: string): Promise<{ removed: boolean }> {
+    return this.request<{ removed: boolean }>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  generateCounterpartyMessages(
+    simulationId: string,
+    turnIndex?: number,
+    count?: number,
+  ): Promise<SimulationSession> {
+    return this.request<SimulationSession>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}/counterparty`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ turn_index: turnIndex ?? null, count: count ?? null }),
+      },
+    );
+  }
+
+  generateSimulationReply(simulationId: string, turnIndex?: number): Promise<SimulationSession> {
+    return this.request<SimulationSession>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}/reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ turn_index: turnIndex ?? null }),
+      },
+    );
+  }
+
+  updateSimulationFeedback(
+    simulationId: string,
+    turnIndex: number,
+    status: string,
+    reasons: string[],
+  ): Promise<SimulationSession> {
+    return this.request<SimulationSession>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}/feedback`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ turn_index: turnIndex, status, reasons }),
+      },
+    );
+  }
+
+  simulationAction(
+    simulationId: string,
+    action: 'no_reply' | 'stop' | 'resume' | 'complete',
+    reasons: string[] = [],
+  ): Promise<SimulationSession> {
+    return this.request<SimulationSession>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action, reasons }),
+      },
+    );
+  }
+
+  diagnoseSimulation(simulationId: string): Promise<SimulationSession> {
+    return this.request<SimulationSession>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}/diagnose`,
+      { method: 'POST' },
+    );
+  }
+
+  applySimulationPatches(simulationId: string, patchIds: string[]): Promise<SimulationSession> {
+    return this.request<SimulationSession>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}/patches/apply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ patch_ids: patchIds }),
+      },
+    );
+  }
+
+  regressionCases(): Promise<RegressionCase[]> {
+    return this.request<RegressionCase[]>('/api/v1/persona/regression-cases');
+  }
+
+  updateRegressionCases(cases: RegressionCase[]): Promise<RegressionCase[]> {
+    return this.request<RegressionCase[]>('/api/v1/persona/regression-cases', {
+      method: 'PUT',
+      body: JSON.stringify({ cases }),
+    });
+  }
+
+  runSimulationRegression(simulationId: string): Promise<RegressionRunResult> {
+    return this.request<RegressionRunResult>(
+      `/api/v1/persona/simulations/${encodeURIComponent(simulationId)}/regression`,
+      { method: 'POST', body: JSON.stringify({}) },
+    );
+  }
+
+  restorePersonaVersion(versionId: string): Promise<PersonaBundle> {
+    return this.request<PersonaBundle>(
+      `/api/v1/persona/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: 'POST' },
+    );
+  }
+
   saveConversationProfile(
     conversationId: string,
     profile: ConversationProfile,
@@ -264,6 +449,94 @@ export class TwinApi {
     return this.request<ApprovalRecord>(`/api/v1/approvals/${approvalId}/reject`, {
       method: 'POST',
     });
+  }
+
+  autoReplyPolicy(): Promise<AutoReplyPolicyView> {
+    return this.request<AutoReplyPolicyView>('/api/v1/auto-reply/policy');
+  }
+
+  updateAutoReplyPolicy(policy: SharedAutoReplyPolicy): Promise<SharedAutoReplyPolicy> {
+    return this.request<SharedAutoReplyPolicy>('/api/v1/auto-reply/policy', {
+      method: 'PUT',
+      body: JSON.stringify(policy),
+    });
+  }
+
+  setAutoReplyEnabled(enabled: boolean): Promise<SharedAutoReplyPolicy> {
+    return this.request<SharedAutoReplyPolicy>('/api/v1/auto-reply/enabled', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  setGroupAutoReplyEnabled(enabled: boolean): Promise<SharedAutoReplyPolicy> {
+    return this.request<SharedAutoReplyPolicy>('/api/v1/auto-reply/group-enabled', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  updateAutoReplyProfile(profile: AutoReplyProfileConfig): Promise<AutoReplyProfileConfig> {
+    return this.request<AutoReplyProfileConfig>('/api/v1/auto-reply/profile', {
+      method: 'PUT',
+      body: JSON.stringify(profile),
+    });
+  }
+
+  addAutoReplyTarget(targetId: string, isGroup: boolean): Promise<AutoReplyProfileConfig> {
+    return this.request<AutoReplyProfileConfig>('/api/v1/auto-reply/targets', {
+      method: 'POST',
+      body: JSON.stringify({ target_id: targetId, is_group: isGroup }),
+    });
+  }
+
+  pauseAutoReplyConversation(conversationId: string): Promise<AutoReplyProfileConfig> {
+    return this.request<AutoReplyProfileConfig>(
+      `/api/v1/auto-reply/conversations/${encodeURIComponent(conversationId)}/pause`,
+      { method: 'POST' },
+    );
+  }
+
+  resumeAutoReplyConversation(conversationId: string): Promise<AutoReplyProfileConfig> {
+    return this.request<AutoReplyProfileConfig>(
+      `/api/v1/auto-reply/conversations/${encodeURIComponent(conversationId)}/resume`,
+      { method: 'POST' },
+    );
+  }
+
+  removeAutoReplyTarget(targetId: string): Promise<AutoReplyProfileConfig> {
+    return this.request<AutoReplyProfileConfig>(
+      `/api/v1/auto-reply/targets/${encodeURIComponent(targetId)}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  updateAutoReplyTarget(
+    targetId: string,
+    target: AutoReplyTargetOverride,
+  ): Promise<AutoReplyProfileConfig> {
+    return this.request<AutoReplyProfileConfig>(
+      `/api/v1/auto-reply/targets/${encodeURIComponent(targetId)}`,
+      { method: 'PUT', body: JSON.stringify(target) },
+    );
+  }
+
+  autoReplyAttempts(limit = 50): Promise<AutoReplyAttempt[]> {
+    return this.request<AutoReplyAttempt[]>(`/api/v1/auto-reply/attempts?limit=${limit}`);
+  }
+
+  recordAutoReplySimulation(passed: boolean): Promise<SharedAutoReplyPolicy> {
+    return this.request<SharedAutoReplyPolicy>('/api/v1/auto-reply/calibration/tests', {
+      method: 'POST',
+      body: JSON.stringify({ passed }),
+    });
+  }
+
+  takeoverTask(taskId: string): Promise<{ task: Task; auto_reply_canceled: boolean }> {
+    return this.request<{ task: Task; auto_reply_canceled: boolean }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/takeover`,
+      { method: 'POST' },
+    );
   }
 
   audit(limit = 200): Promise<AuditRecord[]> {
@@ -446,34 +719,6 @@ export class TwinApi {
   analyzeRisk(): Promise<{ suggestions: string }> {
     return this.request<{ suggestions: string }>('/api/v1/risk/analyze', { method: 'POST' });
   }
-  backups(): Promise<BackupInfo[]> {
-    return this.request<BackupInfo[]>('/api/v1/backups');
-  }
-
-  createBackup(passphrase: string): Promise<BackupInfo> {
-    return this.request<BackupInfo>('/api/v1/backups', {
-      method: 'POST',
-      body: JSON.stringify({ passphrase }),
-    });
-  }
-
-  restoreBackup(fileName: string, passphrase: string): Promise<unknown> {
-    return this.request<unknown>(`/api/v1/backups/${encodeURIComponent(fileName)}/restore`, {
-      method: 'POST',
-      body: JSON.stringify({ passphrase }),
-    });
-  }
-
-  deleteBackup(fileName: string): Promise<unknown> {
-    return this.request<unknown>(`/api/v1/backups/${encodeURIComponent(fileName)}`, {
-      method: 'DELETE',
-    });
-  }
-
-  backup(): Promise<unknown> {
-    return this.request<unknown>('/api/v1/backup');
-  }
-
   listNoiseRules(): Promise<NoiseRule[]> {
     return this.request<NoiseRule[]>('/api/v1/noise/rules');
   }
@@ -505,6 +750,51 @@ export class TwinApi {
     return this.request<Settings>('/api/v1/settings', {
       method: 'PUT',
       body: JSON.stringify(settings),
+    });
+  }
+
+  storage(): Promise<StorageInfo> {
+    return this.request<StorageInfo>('/api/v1/storage');
+  }
+
+  searchStorage(query: string, limit = 50): Promise<StorageSearchResult[]> {
+    return this.request<StorageSearchResult[]>(
+      `/api/v1/storage/search?query=${encodeURIComponent(query)}&limit=${limit}`,
+    );
+  }
+
+  cleanupStorage(mode: 'cache' | 'permanent'): Promise<StorageCleanupResult> {
+    return this.request<StorageCleanupResult>('/api/v1/storage/cleanup', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    });
+  }
+
+  setStorageMediaRoot(path: string): Promise<{ root: string; copied_files: number; copied_bytes: number; old_cleanup_error: string | null }> {
+    return this.request('/api/v1/storage/media-root', {
+      method: 'PUT',
+      body: JSON.stringify({ path }),
+    });
+  }
+
+  exportStorage(destination: string, passphrase: string): Promise<StorageExportInfo> {
+    return this.request<StorageExportInfo>('/api/v1/storage/export', {
+      method: 'POST',
+      body: JSON.stringify({ destination, passphrase }),
+    });
+  }
+
+  importStorage(packageDir: string, passphrase: string): Promise<StorageImportInfo> {
+    return this.request<StorageImportInfo>('/api/v1/storage/import', {
+      method: 'POST',
+      body: JSON.stringify({ package_dir: packageDir, passphrase }),
+    });
+  }
+
+  splitStorageYear(year: number): Promise<{ year: number; messages: number }> {
+    return this.request('/api/v1/storage/split-year', {
+      method: 'POST',
+      body: JSON.stringify({ year }),
     });
   }
 
@@ -759,6 +1049,65 @@ export class TwinApi {
       method: 'POST',
       body: JSON.stringify({ content }),
     });
+  }
+
+  promoteFollowUp(taskId: string, followUpId: string): Promise<{ source: Task; task: Task }> {
+    return this.request<{ source: Task; task: Task }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/follow-ups/${encodeURIComponent(followUpId)}/promote`,
+      { method: 'POST' },
+    );
+  }
+
+  updateFollowUpStatus(taskId: string, followUpId: string, status: FollowUpItem['status']): Promise<Task> {
+    return this.request<Task>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/follow-ups/${encodeURIComponent(followUpId)}`,
+      { method: 'PUT', body: JSON.stringify({ status }) },
+    );
+  }
+
+  taskPlan(taskId: string): Promise<TaskExecutionPlan> {
+    return this.request<TaskExecutionPlan>(`/api/v1/tasks/${encodeURIComponent(taskId)}/plan`);
+  }
+
+  updateTaskPlan(taskId: string, steps: Array<{
+    step_id?: string;
+    title: string;
+    tool?: string | null;
+    arguments?: unknown;
+    risk_level?: string;
+    readback?: string;
+  }>): Promise<TaskExecutionPlan> {
+    return this.request<TaskExecutionPlan>(`/api/v1/tasks/${encodeURIComponent(taskId)}/plan`, {
+      method: 'PUT',
+      body: JSON.stringify({ steps }),
+    });
+  }
+
+  confirmTaskPlan(taskId: string): Promise<TaskExecutionPlan> {
+    return this.request<TaskExecutionPlan>(`/api/v1/tasks/${encodeURIComponent(taskId)}/plan/confirm`, {
+      method: 'POST',
+    });
+  }
+
+  splitTaskPlan(taskId: string, stepIds: string[], title?: string): Promise<{ source: Task; child: Task }> {
+    return this.request<{ source: Task; child: Task }>(`/api/v1/tasks/${encodeURIComponent(taskId)}/split`, {
+      method: 'POST',
+      body: JSON.stringify({ step_ids: stepIds, title }),
+    });
+  }
+
+  mergeTaskPlan(taskId: string, targetTaskId: string): Promise<{ source: Task; target: Task }> {
+    return this.request<{ source: Task; target: Task }>(`/api/v1/tasks/${encodeURIComponent(taskId)}/merge`, {
+      method: 'POST',
+      body: JSON.stringify({ target_task_id: targetTaskId }),
+    });
+  }
+
+  executeTaskPlan(taskId: string): Promise<{ outcome: string; task: Task; plan: TaskExecutionPlan }> {
+    return this.request<{ outcome: string; task: Task; plan: TaskExecutionPlan }>(
+      `/api/v1/tasks/${encodeURIComponent(taskId)}/plan/execute`,
+      { method: 'POST' },
+    );
   }
 
   reopenTask(taskId: string): Promise<Task> {

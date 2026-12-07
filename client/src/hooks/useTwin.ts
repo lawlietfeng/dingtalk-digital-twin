@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TwinApi } from '../lib/api';
-import type { AgentInfo, DwsStatus, EventEnvelope, MemoryStats, ServiceStatus, Task } from '../lib/types';
+import type { AgentInfo, AutoReplyPolicyView, DwsStatus, EventEnvelope, MemoryStats, ServiceStatus, Task } from '../lib/types';
 
 export interface TwinEvent {
   type: string;
@@ -13,6 +13,7 @@ export interface TwinData {
   agents: AgentInfo[];
   dws: DwsStatus | null;
   memory: MemoryStats | null;
+  autoReply: AutoReplyPolicyView | null;
   tasks: Task[];
   loading: boolean;
   error: string | null;
@@ -25,6 +26,7 @@ const emptyData: TwinData = {
   agents: [],
   dws: null,
   memory: null,
+  autoReply: null,
   tasks: [],
   loading: true,
   error: null,
@@ -38,19 +40,21 @@ export function useTwin(api: TwinApi | null) {
 
   const refresh = useCallback(async () => {
     if (!api) return;
-    const [status, agents, memory, tasks] = await Promise.allSettled([
+    const [status, agents, memory, autoReply, tasks] = await Promise.allSettled([
       api.status(),
       api.agents(),
       api.memoryStats(),
+      api.autoReplyPolicy(),
       api.tasks(),
     ]);
     setData((prev) => {
-      const firstError = [status, agents, memory, tasks].find((item) => item.status === 'rejected');
+      const firstError = [status, agents, memory, autoReply, tasks].find((item) => item.status === 'rejected');
       return {
         ...prev,
         status: status.status === 'fulfilled' ? status.value : prev.status,
         agents: agents.status === 'fulfilled' ? agents.value.agents : prev.agents,
         memory: memory.status === 'fulfilled' ? memory.value : prev.memory,
+        autoReply: autoReply.status === 'fulfilled' ? autoReply.value : prev.autoReply,
         tasks: tasks.status === 'fulfilled' ? tasks.value : prev.tasks,
         loading: false,
         connected: true,

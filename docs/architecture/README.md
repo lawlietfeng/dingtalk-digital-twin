@@ -1,7 +1,7 @@
 # 架构与文档索引
 
 状态：当前事实
-最后核对：2026-11-30
+最后核对：2026-12-01
 适用版本：`v0.1.1` 开发者预览版
 
 ## 当前阶段
@@ -38,6 +38,7 @@
 - [风险策略](../contracts/06-risk-policy.md)
 - [主题 JSON](../contracts/07-theme-json.md)
 - [前端界面约束](../contracts/08-frontend-ui-constraints.md)
+- [本地长期存储](../contracts/09-storage.md)
 
 契约文档必须在顶部标明“当前事实”“目标契约”或“两者兼有”。当前实现覆盖情况以 `docs/05-development-blockers.md` 和契约顶部状态为准。
 
@@ -49,9 +50,9 @@
 图数据库：Grafeo
 Agent：Codex 0.171.0-alpha.13.2
 DWS：Windows v1.0.70；macOS 本机 npm v1.0.66
-存储：JSON 文件 + Grafeo 内存图 + 本地媒体 / 工作区
+存储：SQLCipher SQLite 主库 + AES-GCM 加密媒体 + Grafeo 内存图
 桌面端：Tauri sidecar 启动 twin-service
-测试：Rust 110 项；前端 Vitest 51 项
+测试：Rust 135 项；前端 Vitest 59 项
 ```
 
 ## 当前实现边界

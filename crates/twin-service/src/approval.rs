@@ -1,9 +1,11 @@
+use crate::storage::JsonStore;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 use std::sync::RwLock;
 use uuid::Uuid;
 
@@ -24,31 +26,34 @@ pub struct ApprovalRecord {
 }
 
 pub struct ApprovalStore {
-    path: PathBuf,
+    store: JsonStore,
     records: RwLock<Vec<ApprovalRecord>>,
 }
 
 impl ApprovalStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let records = std::fs::read_to_string(&path)
+        Self::from_store(JsonStore::file(path))
+    }
+
+    pub fn from_store(store: JsonStore) -> Self {
+        let records = store
+            .read()
             .ok()
-            .and_then(|raw| serde_json::from_str::<Vec<ApprovalRecord>>(&raw).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_slice::<Vec<ApprovalRecord>>(&raw).ok())
             .unwrap_or_default();
         Self {
-            path,
+            store,
             records: RwLock::new(records),
         }
     }
 
     fn persist(&self, records: &[ApprovalRecord]) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let payload = serde_json::to_vec_pretty(records).map_err(|error| error.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 

@@ -1,7 +1,9 @@
+use crate::storage::JsonStore;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 use std::sync::RwLock;
 
 /// 会话级噪音规则。conversation_id 是唯一键，名称只用于界面展示。
@@ -14,36 +16,39 @@ pub struct NoiseRule {
 }
 
 pub struct NoiseRuleStore {
-    path: PathBuf,
+    store: JsonStore,
     rules: RwLock<HashMap<String, NoiseRule>>,
 }
 
 impl NoiseRuleStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let rules = std::fs::read_to_string(&path)
+        Self::from_store(JsonStore::file(path))
+    }
+
+    pub fn from_store(store: JsonStore) -> Self {
+        let rules = store
+            .read()
             .ok()
-            .and_then(|raw| serde_json::from_str::<Vec<NoiseRule>>(&raw).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_slice::<Vec<NoiseRule>>(&raw).ok())
             .unwrap_or_default()
             .into_iter()
             .map(|rule| (rule.conversation_id.clone(), rule))
             .collect();
         Self {
-            path,
+            store,
             rules: RwLock::new(rules),
         }
     }
 
     fn persist(&self, rules: &HashMap<String, NoiseRule>) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let mut items: Vec<NoiseRule> = rules.values().cloned().collect();
         items.sort_by_key(|rule| std::cmp::Reverse(rule.created_at));
         let payload = serde_json::to_vec_pretty(&items).map_err(|error| error.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 

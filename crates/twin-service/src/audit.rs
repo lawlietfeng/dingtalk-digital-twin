@@ -1,7 +1,8 @@
+use crate::storage::JsonStore;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,14 +21,17 @@ pub struct AuditRecord {
 }
 
 pub struct AuditStore {
-    path: PathBuf,
+    store: JsonStore,
 }
 
 impl AuditStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Self {
-        Self {
-            path: path.as_ref().to_path_buf(),
-        }
+        Self::from_store(JsonStore::file(path))
+    }
+
+    pub fn from_store(store: JsonStore) -> Self {
+        Self { store }
     }
 
     // 审计字段较多，集中传入可以保证一次写入完整记录
@@ -57,30 +61,27 @@ impl AuditStore {
             payload_hash,
             error,
         };
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
+        let mut records = self.read_all();
+        records.push(record.clone());
+        let payload = serde_json::to_vec_pretty(&records).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
             .map_err(|error| error.to_string())?;
-        let line = serde_json::to_string(&record).map_err(|error| error.to_string())?;
-        writeln!(file, "{line}").map_err(|error| error.to_string())?;
         Ok(record)
     }
 
     pub fn list(&self, limit: usize) -> Vec<AuditRecord> {
-        let Ok(raw) = std::fs::read_to_string(&self.path) else {
-            return Vec::new();
-        };
-        let mut records: Vec<AuditRecord> = raw
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect();
+        let mut records = self.read_all();
         records.reverse();
         records.truncate(limit.clamp(1, 1000));
         records
+    }
+
+    fn read_all(&self) -> Vec<AuditRecord> {
+        let Ok(Some(raw)) = self.store.read() else {
+            return Vec::new();
+        };
+        serde_json::from_slice(&raw).unwrap_or_default()
     }
 }
 
@@ -136,22 +137,17 @@ mod tests {
     }
 
     #[test]
-    fn malformed_lines_are_skipped_and_missing_file_is_empty() {
+    fn missing_file_is_empty_and_records_are_persisted() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = dir.path().join("audit.json");
         let store = AuditStore::open(&path);
         assert!(store.list(10).is_empty());
 
         record(&store, "valid");
-        std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap()
-            .write_all(b"not-json\n")
-            .unwrap();
 
         let items = store.list(10);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].summary, "valid");
+        assert!(path.is_file());
     }
 }

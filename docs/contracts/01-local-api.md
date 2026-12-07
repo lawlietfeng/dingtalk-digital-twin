@@ -1,7 +1,7 @@
 # 本地 API 契约 v1
 
 状态：当前事实 + 目标差异
-最后核对：2026-11-30
+最后核对：2026-12-01
 适用版本：`v0.1.1` 开发者预览版
 事实来源：`crates/twin-service/src/main.rs` 的 `app()`
 
@@ -90,7 +90,7 @@ X-Approval-Id: <approval-id>
 
 ## 4. 完整路由清单
 
-当前共 99 条路由。除特别标注外，均使用安装令牌。
+当前路由数量以 `crates/twin-service/src/main.rs` 的 `app()` 为准。除特别标注外，均使用安装令牌。
 
 | 方法 | 路径 | 鉴权 |
 |---|---|---|
@@ -127,11 +127,24 @@ X-Approval-Id: <approval-id>
 | GET, POST | `/api/v1/noise/rules` | 安装令牌 |
 | DELETE | `/api/v1/noise/rules/{conversation_id}` | 安装令牌 |
 | GET, PUT | `/api/v1/settings` | 安装令牌 |
-| GET | `/api/v1/media/{file}` | 安装令牌 |
-| GET | `/api/v1/backup` | 安装令牌 |
-| GET, POST | `/api/v1/backups` | 安装令牌 |
-| POST | `/api/v1/backups/{file_name}/restore` | 安装令牌 |
-| DELETE | `/api/v1/backups/{file_name}` | 安装令牌 |
+| GET, PUT | `/api/v1/auto-reply/policy` | 安装令牌 |
+| GET, PUT | `/api/v1/auto-reply/profile` | 安装令牌 |
+| POST | `/api/v1/auto-reply/enabled` | 安装令牌 |
+| POST | `/api/v1/auto-reply/group-enabled` | 安装令牌 |
+| POST | `/api/v1/auto-reply/targets` | 安装令牌 |
+| POST | `/api/v1/auto-reply/conversations/{conversation_id}/pause` | 安装令牌 |
+| POST | `/api/v1/auto-reply/conversations/{conversation_id}/resume` | 安装令牌 |
+| PUT, DELETE | `/api/v1/auto-reply/targets/{target_id}` | 安装令牌 |
+| GET | `/api/v1/auto-reply/attempts` | 安装令牌 |
+| POST | `/api/v1/auto-reply/calibration/tests` | 安装令牌 |
+| GET | `/api/v1/storage` | 安装令牌 |
+| GET | `/api/v1/storage/search` | 安装令牌 |
+| POST | `/api/v1/storage/cleanup` | 安装令牌 |
+| PUT | `/api/v1/storage/media-root` | 安装令牌 |
+| POST | `/api/v1/storage/split-year` | 安装令牌 |
+| POST | `/api/v1/storage/export` | 安装令牌 |
+| POST | `/api/v1/storage/import` | 安装令牌 |
+| GET | `/api/v1/media/{object_id}` | 安装令牌 |
 | GET, PUT | `/api/v1/risk/rules` | 安装令牌 |
 | POST | `/api/v1/risk/analyze` | 安装令牌 |
 | GET, POST | `/api/v1/approvals` | 安装令牌 |
@@ -164,12 +177,29 @@ X-Approval-Id: <approval-id>
 | PUT | `/api/v1/persona/global` | 安装令牌 |
 | GET, PUT | `/api/v1/persona/conversation` | 安装令牌 |
 | GET | `/api/v1/persona/conversation/messages/count` | 安装令牌 |
+| GET | `/api/v1/persona/style-samples` | 安装令牌 |
+| DELETE | `/api/v1/persona/style-samples/{sample_id}` | 安装令牌 |
+| GET | `/api/v1/persona/versions` | 安装令牌 |
+| POST | `/api/v1/persona/versions/{version_id}/restore` | 安装令牌 |
 | GET, POST | `/api/v1/persona/conversation/generate` | 安装令牌 |
 | GET | `/api/v1/persona/conversation/generate/{job_id}` | 安装令牌 |
 | POST | `/api/v1/persona/conversation/generate/{job_id}/cancel` | 安装令牌 |
 | POST | `/api/v1/persona/conversation/generate/{job_id}/resume` | 安装令牌 |
 | GET, POST | `/api/v1/persona/bootstrap` | 安装令牌 |
 | POST | `/api/v1/persona/bootstrap/apply` | 安装令牌 |
+| POST | `/api/v1/persona/calibration/draft` | 安装令牌 |
+| POST | `/api/v1/persona/calibration/samples` | 安装令牌 |
+| GET, POST | `/api/v1/persona/simulations` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/scenarios` | 安装令牌 |
+| GET, DELETE | `/api/v1/persona/simulations/{simulation_id}` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/{simulation_id}/counterparty` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/{simulation_id}/reply` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/{simulation_id}/feedback` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/{simulation_id}/action` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/{simulation_id}/diagnose` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/{simulation_id}/patches/apply` | 安装令牌 |
+| POST | `/api/v1/persona/simulations/{simulation_id}/regression` | 安装令牌 |
+| GET, PUT | `/api/v1/persona/regression-cases` | 安装令牌 |
 | POST | `/api/v1/memory/initialize` | 安装令牌 |
 | GET | `/api/v1/events` | 查询参数 token |
 | POST | `/api/v1/tools/dingtalk/message-send` | 安装令牌 |
@@ -183,6 +213,7 @@ X-Approval-Id: <approval-id>
 | POST | `/api/v1/tasks/{task_id}/evidence` | 安装令牌 |
 | POST | `/api/v1/tasks/{task_id}/execute` | 安装令牌 |
 | POST | `/api/v1/tasks/{task_id}/reply` | 安装令牌 |
+| POST | `/api/v1/tasks/{task_id}/takeover` | 安装令牌 |
 | POST | `/api/v1/tasks/{task_id}/draft` | 安装令牌 |
 | POST | `/api/v1/tasks/{task_id}/approve` | 安装令牌 |
 | POST | `/api/v1/tasks/{task_id}/start` | 安装令牌 |
@@ -191,6 +222,13 @@ X-Approval-Id: <approval-id>
 | POST | `/api/v1/tasks/{task_id}/reject` | 安装令牌 |
 | POST | `/api/v1/tasks/{task_id}/cancel` | 安装令牌 |
 | POST | `/api/v1/tasks/{task_id}/reopen` | 安装令牌 |
+| GET, PUT | `/api/v1/tasks/{task_id}/plan` | 安装令牌 |
+| POST | `/api/v1/tasks/{task_id}/plan/confirm` | 安装令牌 |
+| POST | `/api/v1/tasks/{task_id}/plan/execute` | 安装令牌 |
+| POST | `/api/v1/tasks/{task_id}/split` | 安装令牌 |
+| POST | `/api/v1/tasks/{task_id}/merge` | 安装令牌 |
+| PUT | `/api/v1/tasks/{task_id}/follow-ups/{follow_up_id}` | 安装令牌 |
+| POST | `/api/v1/tasks/{task_id}/follow-ups/{follow_up_id}/promote` | 安装令牌 |
 | POST | `/api/v1/testing/agent-token` | 安装令牌；仅 debug 构建 |
 | POST | `/api/v1/testing/agent-guard` | 安装令牌；仅 debug 构建 |
 
@@ -222,6 +260,21 @@ data        -> 客户端 payload
 
 当前客户端已按上述字段对齐，实时事件不再依赖固定 10 秒轮询。
 
+存储迁移期间额外推送：
+
+```json
+{
+  "type": "storage.migration.progress",
+  "data": {
+    "processed": 12,
+    "total": 40,
+    "bytesDone": 1048576,
+    "bytesTotal": 4194304,
+    "phase": "copy"
+  }
+}
+```
+
 ## 6. 关键接口说明
 
 ### 状态与权限
@@ -241,6 +294,57 @@ data        -> 客户端 payload
 - `POST /api/v1/tasks/{task_id}/verify`：验收；必须有证据，消息草稿还必须有交付物。
 - 其余动作通过 `approve/start/submit/reject/cancel/reopen` 子路径执行。
 
+### 自动回复
+
+- `GET /api/v1/auto-reply/policy`：读取共享策略、当前企业白名单、校准进度和可开启状态。
+- `PUT /api/v1/auto-reply/policy`：保存共享策略；开启前必须满足样本、测试和白名单门槛。
+- `PUT /api/v1/auto-reply/profile`：保存当前企业的白名单和个人/群覆盖配置。
+- `POST /api/v1/auto-reply/enabled`：开启或关闭自动回复总开关；默认关闭。
+- `POST /api/v1/auto-reply/group-enabled`：开启或关闭群聊自动回复总开关；总开关关闭时群聊全部停止。
+- `POST /api/v1/auto-reply/targets`：加入个人或群白名单。
+- `PUT/DELETE /api/v1/auto-reply/targets/{target_id}`：修改单独等待时间或移出白名单。
+- `POST /api/v1/auto-reply/conversations/{conversation_id}/pause`：发送失败、回读异常或反馈错误后暂停该会话。
+- `POST /api/v1/auto-reply/conversations/{conversation_id}/resume`：用户确认后恢复该会话自动回复。
+- `GET /api/v1/auto-reply/attempts`：读取自动回复/手动回复审计。
+- `POST /api/v1/auto-reply/calibration/tests`：记录通过的模拟回复测试。
+
+行为目标见 `docs/contracts/10-auto-reply.md`。
+
+### 任务执行计划
+
+- `GET /api/v1/tasks/{task_id}/plan`：读取任务的多步骤执行计划和建议工具。
+- `PUT /api/v1/tasks/{task_id}/plan`：保存用户修改后的步骤、工具、参数和回读方式。
+- `POST /api/v1/tasks/{task_id}/plan/confirm`：用户确认完整计划。
+- `POST /api/v1/tasks/{task_id}/plan/execute`：执行已确认计划；失败停止后续步骤，不自动重试。
+- `POST /api/v1/tasks/{task_id}/split`：选择部分步骤拆成新任务；源任务保留其余步骤。
+- `POST /api/v1/tasks/{task_id}/merge`：把当前任务计划合并到另一个待确认任务，当前任务取消。
+- `PUT /api/v1/tasks/{task_id}/follow-ups/{follow_up_id}`：更新来源任务下的跟进事项状态。
+- `POST /api/v1/tasks/{task_id}/follow-ups/{follow_up_id}/promote`：把跟进事项转为正式任务。
+- `POST /api/v1/tasks/{task_id}/takeover`：用户手动接管，取消待发送自动回复。
+
+任务执行契约见 `docs/contracts/11-task-and-tools.md`。
+
+### 我的表达校准
+
+- `POST /api/v1/persona/calibration/draft`：根据测试场景生成一条不发送的中文草稿。
+- `POST /api/v1/persona/calibration/samples`：把用户确认的中文回复保存为高质量表达样本。
+- `GET /api/v1/persona/style-samples`：读取高质量表达样本，可按 `conversation_id` 筛选。
+- `DELETE /api/v1/persona/style-samples/{sample_id}`：删除一条高质量正例。
+- `GET /api/v1/persona/versions`：读取人设版本摘要。
+- `POST /api/v1/persona/versions/{version_id}/restore`：回滚到指定版本，并在回滚前保存当前快照。
+- `GET, POST /api/v1/persona/simulations`：列出或创建多轮模拟。
+- `POST /api/v1/persona/simulations/scenarios`：根据真实聊天上下文生成不同角度的模拟场景。
+- `GET, DELETE /api/v1/persona/simulations/{simulation_id}`：读取或删除模拟记录。
+- `POST /api/v1/persona/simulations/{simulation_id}/counterparty`：生成对方消息。
+- `POST /api/v1/persona/simulations/{simulation_id}/reply`：生成我的回复。
+- `POST /api/v1/persona/simulations/{simulation_id}/feedback`：保存逐轮反馈。
+- `POST /api/v1/persona/simulations/{simulation_id}/action`：不回复、停止、继续或结束模拟。
+- `POST /api/v1/persona/simulations/{simulation_id}/diagnose`：生成结构化矫正补丁。
+- `POST /api/v1/persona/simulations/{simulation_id}/patches/apply`：应用选中的补丁。
+- `POST /api/v1/persona/simulations/{simulation_id}/regression`：运行固定回归集。
+- `GET, PUT /api/v1/persona/regression-cases`：读取或更新回归用例。
+- 校准样本会计入自动回复开启门槛；草稿阶段不调用工具。
+
 ### 记忆
 
 - `POST /api/v1/memory/query`：结构化记忆查询。
@@ -251,12 +355,18 @@ data        -> 客户端 payload
 - `GET /api/v1/memory/conflicts/weekly`：周期冲突报告。
 - `DELETE /api/v1/memory/nodes/{node_id}` / `edges/{edge_id}`：手动删除记忆。
 
-### 备份
+### 本地长期存储
 
-- `GET /api/v1/backup`：导出当前数据的明文备份。
-- `GET/POST /api/v1/backups`：查询或创建加密备份。
-- `POST /api/v1/backups/{file_name}/restore`：恢复加密备份。
-- `DELETE /api/v1/backups/{file_name}`：手动删除备份。
+- `GET /api/v1/storage`：返回当前账号 SQLCipher 主库、加密媒体、磁盘空间和迁移状态。
+- `GET /api/v1/storage/search?query=`：只在当前账号内做 FTS5 全文搜索。
+- `POST /api/v1/storage/cleanup`：`cache` 删除媒体缓存；`permanent` 删除媒体并标记来源已删除。
+- `PUT /api/v1/storage/media-root`：阻塞式迁移媒体根目录，复制、校验、切换、清理。
+- `POST /api/v1/storage/split-year`：用户确认后把指定年份历史消息移动到独立加密分库。
+- `POST /api/v1/storage/export`：当前账号全量加密分卷导出，只允许本应用导入。
+- `POST /api/v1/storage/import`：同账号增量合并导入。
+- `GET /api/v1/media/{object_id}`：按媒体对象 ID 解密并返回当前账号媒体。
+
+存储实现约定见 `docs/contracts/09-storage.md`。
 
 ### 工具与审批
 

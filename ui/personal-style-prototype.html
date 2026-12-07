@@ -1,0 +1,1489 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的表达 · 个人模拟工作台</title>
+<style>
+  :root {
+    --paper: #f4f9f7;
+    --paper-secondary: #e9f2ee;
+    --paper-soft: #fbfefd;
+    --paper-strong: #ffffff;
+    --ink: #22363b;
+    --ink-soft: #4e666c;
+    --muted: #7d9498;
+    --blue: #5f9cbc;
+    --blue-deep: #3f7898;
+    --blue-wash: rgba(95, 156, 188, 0.12);
+    --sage: #72ae8c;
+    --sage-deep: #4f8468;
+    --sage-wash: rgba(114, 174, 140, 0.12);
+    --amber: #b28a4e;
+    --amber-wash: rgba(178, 138, 78, 0.11);
+    --danger: #a96161;
+    --danger-wash: rgba(169, 97, 97, 0.1);
+    --line: rgba(34, 54, 59, 0.12);
+    --line-strong: rgba(34, 54, 59, 0.2);
+    --shadow: 0 18px 48px rgba(43, 76, 86, 0.09);
+    --shadow-soft: 0 8px 26px rgba(43, 76, 86, 0.07);
+    --font-serif: ui-serif, Georgia, "Songti SC", "STSong", serif;
+    --font-sans: ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    --ease: cubic-bezier(.2, 0, 0, 1);
+  }
+
+  * { box-sizing: border-box; }
+  html { min-width: 320px; background: var(--paper); }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: var(--ink);
+    background:
+      radial-gradient(ellipse at 8% 0%, rgba(95, 156, 188, 0.13), transparent 42%),
+      radial-gradient(ellipse at 96% 78%, rgba(140, 197, 168, 0.1), transparent 42%),
+      var(--paper);
+    font-family: var(--font-serif);
+    overflow-x: hidden;
+  }
+  button, input, textarea, select { font: inherit; }
+  button { color: inherit; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+    outline: 2px solid rgba(63, 120, 152, 0.45);
+    outline-offset: 3px;
+  }
+  h1, h2, h3, h4, p { margin: 0; }
+  ul { margin: 0; padding: 0; list-style: none; }
+
+  .paper-grain {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.16;
+    mix-blend-mode: multiply;
+  }
+  .wash {
+    position: fixed;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 0;
+    filter: blur(8px);
+  }
+  .wash-a {
+    width: 48vw;
+    height: 48vw;
+    left: -18vw;
+    top: -20vw;
+    background: radial-gradient(circle, rgba(95, 156, 188, 0.25), rgba(95, 156, 188, 0.06) 50%, transparent 72%);
+  }
+  .wash-b {
+    width: 52vw;
+    height: 52vw;
+    right: -26vw;
+    bottom: -30vw;
+    background: radial-gradient(circle, rgba(140, 197, 168, 0.2), rgba(140, 197, 168, 0.05) 52%, transparent 73%);
+  }
+
+  .app-shell {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    min-height: 100vh;
+  }
+
+  .app-nav {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    gap: 26px;
+    padding: 26px 18px;
+    border-right: 1px solid var(--line);
+    background: rgba(240, 248, 245, 0.7);
+    backdrop-filter: blur(12px) saturate(90%);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; padding: 2px 6px; }
+  .brand-mark {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.72), transparent 26%),
+      radial-gradient(circle at 65% 62%, rgba(140, 197, 168, 0.78), transparent 38%),
+      radial-gradient(circle at 35% 70%, rgba(95, 156, 188, 0.88), transparent 40%),
+      #e4eef0;
+    border: 1px solid rgba(63, 120, 152, 0.22);
+    box-shadow: inset 0 0 18px rgba(255, 255, 255, 0.48), 0 8px 18px rgba(63, 120, 152, 0.12);
+  }
+  .brand-name { font-size: 19px; letter-spacing: -0.01em; line-height: 1.1; }
+  .brand-sub { margin-top: 4px; font-family: var(--font-sans); font-size: 10px; letter-spacing: 0.08em; color: var(--muted); }
+  .nav { display: flex; flex-direction: column; gap: 6px; }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    padding: 11px 12px;
+    border: 1px solid transparent;
+    border-radius: 15px;
+    background: transparent;
+    color: var(--ink-soft);
+    text-align: left;
+    cursor: pointer;
+    transition: background 360ms var(--ease), color 360ms var(--ease), box-shadow 360ms var(--ease), border-color 360ms var(--ease);
+  }
+  .nav-item:hover { background: rgba(95, 156, 188, 0.08); box-shadow: var(--shadow-soft); }
+  .nav-item.active {
+    color: var(--ink);
+    background: rgba(95, 156, 188, 0.14);
+    border-color: rgba(95, 156, 188, 0.16);
+    box-shadow: 0 8px 22px rgba(63, 120, 152, 0.08);
+  }
+  .nav-item:active { box-shadow: inset 0 1px 4px rgba(34, 54, 59, 0.12); }
+  .nav-icon { width: 18px; height: 18px; flex: 0 0 auto; }
+  .nav-label { font-family: var(--font-sans); font-size: 12px; }
+  .nav-item .nav-badge {
+    margin-left: auto;
+    min-width: 18px;
+    height: 18px;
+    display: grid;
+    place-items: center;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(95, 156, 188, 0.14);
+    color: var(--blue-deep);
+    font-family: var(--font-sans);
+    font-size: 9px;
+  }
+  .nav-bottom { margin-top: auto; display: grid; gap: 10px; }
+  .account-card {
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: rgba(251, 254, 253, 0.72);
+    box-shadow: var(--shadow-soft);
+  }
+  .account-top { display: flex; align-items: center; gap: 10px; }
+  .avatar {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.64), transparent 28%), rgba(95, 156, 188, 0.28);
+    border: 1px solid rgba(63, 120, 152, 0.18);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    color: var(--blue-deep);
+  }
+  .account-name { font-size: 13px; }
+  .account-meta { margin-top: 3px; font-family: var(--font-sans); font-size: 10px; color: var(--muted); }
+  .account-status { display: flex; align-items: center; gap: 7px; margin-top: 11px; font-family: var(--font-sans); font-size: 10px; color: var(--sage-deep); }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sage-deep); box-shadow: 0 0 0 4px rgba(140, 197, 168, 0.14); }
+  .status-dot.paused { background: var(--amber); box-shadow: 0 0 0 4px rgba(178, 138, 78, 0.14); }
+
+  .workspace { min-width: 0; }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 22px;
+    padding: 24px clamp(20px, 3vw, 40px) 18px;
+    background: linear-gradient(180deg, rgba(244, 249, 247, 0.94), rgba(244, 249, 247, 0.72) 76%, transparent);
+    backdrop-filter: blur(10px);
+  }
+  .breadcrumb { font-family: var(--font-sans); font-size: 10px; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 7px; }
+  h1 { font-size: clamp(26px, 3vw, 38px); font-weight: 500; letter-spacing: -0.025em; line-height: 1.08; }
+  .topbar-actions { display: flex; align-items: center; gap: 9px; }
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(251, 254, 253, 0.74);
+    color: var(--ink-soft);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    cursor: pointer;
+    transition: background 320ms var(--ease), box-shadow 320ms var(--ease), border-color 320ms var(--ease);
+  }
+  .button:hover { background: rgba(95, 156, 188, 0.1); box-shadow: var(--shadow-soft); }
+  .button:active { box-shadow: inset 0 1px 4px rgba(34, 54, 59, 0.12); }
+  .button.primary { background: rgba(95, 156, 188, 0.16); border-color: rgba(63, 120, 152, 0.2); color: var(--blue-deep); }
+  .button.sage { background: rgba(114, 174, 140, 0.14); border-color: rgba(79, 132, 104, 0.18); color: var(--sage-deep); }
+  .button.danger { background: rgba(169, 97, 97, 0.08); border-color: rgba(169, 97, 97, 0.16); color: var(--danger); }
+  .button.small { min-height: 30px; padding: 0 11px; font-size: 10px; }
+  .button.icon-only { width: 36px; padding: 0; }
+  .button svg { width: 14px; height: 14px; }
+
+  .content-grid {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr) 286px;
+    gap: 18px;
+    padding: 0 clamp(20px, 3vw, 40px) 44px;
+    align-items: start;
+  }
+
+  .context-panel, .inspector {
+    position: sticky;
+    top: 104px;
+    display: grid;
+    gap: 12px;
+  }
+  .context-panel { padding-top: 4px; }
+  .panel-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 4px 2px;
+  }
+  .panel-title h2 { font-size: 13px; font-weight: 600; }
+  .panel-title span { font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .search-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: rgba(251, 254, 253, 0.66);
+    box-shadow: var(--shadow-soft);
+  }
+  .search-box svg { width: 14px; height: 14px; color: var(--muted); }
+  .search-box input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 11px;
+  }
+  .search-box input::placeholder { color: var(--muted); }
+  .context-list { display: grid; gap: 5px; }
+  .context-item {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 10px 9px;
+    border: 1px solid transparent;
+    border-radius: 15px;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    transition: background 320ms var(--ease), border-color 320ms var(--ease), box-shadow 320ms var(--ease);
+  }
+  .context-item:hover { background: rgba(95, 156, 188, 0.07); }
+  .context-item.active {
+    background: rgba(95, 156, 188, 0.12);
+    border-color: rgba(95, 156, 188, 0.16);
+    box-shadow: 0 8px 20px rgba(63, 120, 152, 0.07);
+  }
+  .context-icon {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background: rgba(95, 156, 188, 0.12);
+    color: var(--blue-deep);
+    font-family: var(--font-sans);
+    font-size: 10px;
+  }
+  .context-item[data-kind="sage"] .context-icon { background: rgba(114, 174, 140, 0.13); color: var(--sage-deep); }
+  .context-item[data-kind="amber"] .context-icon { background: rgba(178, 138, 78, 0.12); color: var(--amber); }
+  .context-name { font-size: 12px; line-height: 1.2; }
+  .context-meta { margin-top: 3px; font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .context-count { font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .context-divider { height: 1px; margin: 7px 4px; background: var(--line); }
+  .context-note {
+    padding: 13px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: rgba(251, 254, 253, 0.56);
+    box-shadow: var(--shadow-soft);
+  }
+  .context-note h3 { font-size: 12px; font-weight: 600; }
+  .context-note p { margin-top: 7px; font-family: var(--font-sans); font-size: 10px; line-height: 1.65; color: var(--muted); }
+
+  .main-panel { min-width: 0; display: grid; gap: 14px; }
+  .status-hero {
+    position: relative;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 20px;
+    padding: 22px 24px;
+    border: 1px solid rgba(95, 156, 188, 0.16);
+    border-radius: 28px;
+    background:
+      radial-gradient(circle at 92% 10%, rgba(95, 156, 188, 0.17), transparent 34%),
+      radial-gradient(circle at 8% 100%, rgba(114, 174, 140, 0.12), transparent 36%),
+      rgba(251, 254, 253, 0.76);
+    box-shadow: var(--shadow);
+  }
+  .status-hero::after {
+    content: "";
+    position: absolute;
+    right: -42px;
+    bottom: -64px;
+    width: 190px;
+    height: 190px;
+    border: 1px solid rgba(95, 156, 188, 0.12);
+    border-radius: 50%;
+  }
+  .hero-kicker { display: flex; align-items: center; gap: 8px; font-family: var(--font-sans); font-size: 10px; color: var(--blue-deep); }
+  .hero-kicker .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sage-deep); box-shadow: 0 0 0 4px rgba(140, 197, 168, 0.14); }
+  .status-hero h2 { margin-top: 9px; font-size: clamp(22px, 2.4vw, 31px); font-weight: 500; letter-spacing: -0.02em; }
+  .status-hero p { max-width: 620px; margin-top: 8px; font-family: var(--font-sans); font-size: 11px; line-height: 1.7; color: var(--ink-soft); }
+  .hero-badges { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 15px; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(251, 254, 253, 0.54);
+    font-family: var(--font-sans);
+    font-size: 9px;
+    color: var(--ink-soft);
+    white-space: nowrap;
+  }
+  .badge.blue { border-color: rgba(95, 156, 188, 0.18); background: rgba(95, 156, 188, 0.1); color: var(--blue-deep); }
+  .badge.sage { border-color: rgba(114, 174, 140, 0.18); background: rgba(114, 174, 140, 0.1); color: var(--sage-deep); }
+  .badge.amber { border-color: rgba(178, 138, 78, 0.18); background: rgba(178, 138, 78, 0.1); color: var(--amber); }
+  .badge.danger { border-color: rgba(169, 97, 97, 0.18); background: rgba(169, 97, 97, 0.08); color: var(--danger); }
+  .readiness {
+    position: relative;
+    width: 118px;
+    height: 118px;
+    display: grid;
+    place-items: center;
+    align-self: center;
+    border-radius: 50%;
+    background: conic-gradient(var(--blue) 0 82%, rgba(95, 156, 188, 0.12) 82% 100%);
+    box-shadow: 0 12px 28px rgba(63, 120, 152, 0.12);
+  }
+  .readiness::before {
+    content: "";
+    position: absolute;
+    inset: 9px;
+    border-radius: 50%;
+    background: rgba(249, 253, 252, 0.94);
+    border: 1px solid rgba(95, 156, 188, 0.12);
+  }
+  .readiness-inner { position: relative; text-align: center; }
+  .readiness-value { font-size: 27px; line-height: 1; letter-spacing: -0.04em; }
+  .readiness-label { margin-top: 5px; font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: rgba(251, 254, 253, 0.56);
+    box-shadow: var(--shadow-soft);
+    overflow-x: auto;
+  }
+  .tab {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 0 13px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 10px;
+    cursor: pointer;
+    transition: background 320ms var(--ease), color 320ms var(--ease), box-shadow 320ms var(--ease);
+  }
+  .tab:hover { color: var(--ink-soft); background: rgba(95, 156, 188, 0.06); }
+  .tab.active { color: var(--blue-deep); background: rgba(95, 156, 188, 0.13); box-shadow: inset 0 0 0 1px rgba(95, 156, 188, 0.12); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: grid; gap: 14px; animation: none; }
+  @keyframes panel-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+  .card {
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    background: rgba(251, 254, 253, 0.68);
+    box-shadow: var(--shadow-soft);
+  }
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 18px 20px 0;
+  }
+  .card-head h3 { font-size: 15px; font-weight: 600; }
+  .card-head p { margin-top: 5px; font-family: var(--font-sans); font-size: 10px; line-height: 1.6; color: var(--muted); }
+  .card-body { padding: 16px 20px 20px; }
+  .two-col { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 14px; }
+  .three-col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+
+  .metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .metric {
+    padding: 12px 13px;
+    border: 1px solid rgba(34, 54, 59, 0.08);
+    border-radius: 16px;
+    background: rgba(244, 249, 247, 0.56);
+  }
+  .metric-label { font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .metric-value { margin-top: 5px; font-size: 23px; line-height: 1; letter-spacing: -0.03em; }
+  .metric-value small { margin-left: 3px; font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .metric-bar { height: 4px; margin-top: 10px; border-radius: 999px; background: rgba(95, 156, 188, 0.1); overflow: hidden; }
+  .metric-bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), var(--sage)); }
+  .phrase-block { margin-top: 14px; }
+  .phrase-block h4 { font-family: var(--font-sans); font-size: 9px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; }
+  .phrase-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .phrase {
+    padding: 5px 8px;
+    border: 1px solid rgba(95, 156, 188, 0.13);
+    border-radius: 9px;
+    background: rgba(95, 156, 188, 0.07);
+    font-family: var(--font-sans);
+    font-size: 9px;
+    color: var(--ink-soft);
+  }
+  .phrase.avoid { border-color: rgba(169, 97, 97, 0.13); background: rgba(169, 97, 97, 0.06); color: var(--danger); }
+
+  .preview-target { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .preview-target-left { display: flex; align-items: center; gap: 9px; }
+  .preview-avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: rgba(114, 174, 140, 0.14); color: var(--sage-deep); font-family: var(--font-sans); font-size: 10px; }
+  .preview-name { font-size: 12px; }
+  .preview-meta { margin-top: 3px; font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .preview-input {
+    width: 100%;
+    min-height: 74px;
+    margin-top: 13px;
+    padding: 12px 13px;
+    resize: vertical;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    outline: 0;
+    background: rgba(244, 249, 247, 0.6);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    line-height: 1.7;
+  }
+  .preview-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+  .preview-hint { font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .reply-box {
+    position: relative;
+    margin-top: 13px;
+    padding: 15px;
+    border: 1px solid rgba(95, 156, 188, 0.16);
+    border-radius: 18px;
+    background:
+      radial-gradient(circle at 100% 0%, rgba(95, 156, 188, 0.1), transparent 34%),
+      rgba(251, 254, 253, 0.78);
+  }
+  .reply-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .reply-text { min-height: 30px; margin-top: 9px; font-size: 17px; line-height: 1.5; }
+  .reply-checks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-sans);
+    font-size: 9px;
+    color: var(--sage-deep);
+  }
+  .check::before { content: "✓"; }
+  .check.warn { color: var(--amber); }
+  .check.warn::before { content: "!"; }
+  .score {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    font-family: var(--font-sans);
+    color: var(--blue-deep);
+  }
+  .score strong { font-size: 16px; font-weight: 600; }
+
+  .sample-list { display: grid; gap: 8px; }
+  .sample-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    padding: 12px 13px;
+    border: 1px solid rgba(34, 54, 59, 0.08);
+    border-radius: 16px;
+    background: rgba(244, 249, 247, 0.48);
+  }
+  .sample-text { font-size: 12px; line-height: 1.55; }
+  .sample-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .tag { padding: 3px 6px; border-radius: 6px; background: rgba(95, 156, 188, 0.08); font-family: var(--font-sans); font-size: 8px; color: var(--muted); }
+  .tag.negative { background: rgba(169, 97, 97, 0.07); color: var(--danger); }
+  .feedback { display: flex; gap: 5px; }
+  .feedback button {
+    min-width: 42px;
+    min-height: 28px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: transparent;
+    font-family: var(--font-sans);
+    font-size: 9px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .feedback button:hover { background: rgba(95, 156, 188, 0.08); }
+  .feedback button.active { border-color: rgba(114, 174, 140, 0.22); background: rgba(114, 174, 140, 0.12); color: var(--sage-deep); }
+  .feedback button.active.negative { border-color: rgba(169, 97, 97, 0.2); background: rgba(169, 97, 97, 0.08); color: var(--danger); }
+
+  .blind-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .blind-option {
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: rgba(244, 249, 247, 0.5);
+    text-align: left;
+    cursor: pointer;
+    transition: background 320ms var(--ease), border-color 320ms var(--ease), box-shadow 320ms var(--ease);
+  }
+  .blind-option:hover { background: rgba(95, 156, 188, 0.07); box-shadow: var(--shadow-soft); }
+  .blind-option.selected { border-color: rgba(95, 156, 188, 0.24); background: rgba(95, 156, 188, 0.1); }
+  .blind-option.correct { border-color: rgba(114, 174, 140, 0.28); background: rgba(114, 174, 140, 0.1); }
+  .blind-label { font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .blind-text { margin-top: 8px; font-size: 14px; line-height: 1.55; }
+  .blind-result {
+    display: none;
+    margin-top: 11px;
+    padding: 12px 13px;
+    border: 1px solid rgba(114, 174, 140, 0.18);
+    border-radius: 15px;
+    background: rgba(114, 174, 140, 0.08);
+    font-family: var(--font-sans);
+    font-size: 10px;
+    line-height: 1.6;
+    color: var(--sage-deep);
+  }
+  .blind-result.show { display: block; animation: panel-in 320ms var(--ease) both; }
+
+  .progress-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .progress-track { flex: 1; height: 6px; border-radius: 999px; background: rgba(95, 156, 188, 0.1); overflow: hidden; }
+  .progress-track span { display: block; height: 100%; width: 90%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), var(--sage)); transition: width 600ms var(--ease); }
+  .progress-label { font-family: var(--font-sans); font-size: 9px; color: var(--muted); white-space: nowrap; }
+
+  .table { width: 100%; border-collapse: collapse; }
+  .table th {
+    padding: 0 10px 9px;
+    text-align: left;
+    font-family: var(--font-sans);
+    font-size: 9px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .table td { padding: 11px 10px; border-top: 1px solid var(--line); font-family: var(--font-sans); font-size: 10px; color: var(--ink-soft); }
+  .table td strong { font-weight: 500; color: var(--ink); }
+  .table tr:first-child td { border-top: 0; }
+  .status-text { display: inline-flex; align-items: center; gap: 5px; }
+  .status-text::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--sage); }
+  .status-text.warn::before { background: var(--amber); }
+  .status-text.danger::before { background: var(--danger); }
+
+  .version-list { display: grid; gap: 8px; }
+  .version-row {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    padding: 12px 13px;
+    border: 1px solid rgba(34, 54, 59, 0.08);
+    border-radius: 16px;
+    background: rgba(244, 249, 247, 0.48);
+  }
+  .version-tag { font-family: var(--font-sans); font-size: 10px; color: var(--blue-deep); }
+  .version-copy { font-size: 12px; }
+  .version-meta { margin-top: 4px; font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+
+  .inspector-card {
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: rgba(251, 254, 253, 0.68);
+    box-shadow: var(--shadow-soft);
+  }
+  .inspector-card h3 { font-size: 13px; font-weight: 600; }
+  .inspector-card > p { margin-top: 7px; font-family: var(--font-sans); font-size: 10px; line-height: 1.65; color: var(--muted); }
+  .inspector-person { display: flex; align-items: center; gap: 10px; margin-top: 13px; }
+  .inspector-person .avatar { width: 38px; height: 38px; }
+  .inspector-person-name { font-size: 13px; }
+  .inspector-person-meta { margin-top: 3px; font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .dimension-list { display: grid; gap: 10px; margin-top: 14px; }
+  .dimension { display: grid; grid-template-columns: 52px minmax(0, 1fr) 32px; align-items: center; gap: 8px; }
+  .dimension-label { font-family: var(--font-sans); font-size: 9px; color: var(--muted); }
+  .dimension-track { height: 4px; border-radius: 999px; background: rgba(95, 156, 188, 0.1); overflow: hidden; }
+  .dimension-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--blue), var(--sage)); }
+  .dimension-value { font-family: var(--font-sans); font-size: 9px; color: var(--ink-soft); text-align: right; }
+  .policy-list { display: grid; gap: 8px; margin-top: 13px; }
+  .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-family: var(--font-sans); font-size: 10px; color: var(--ink-soft); }
+  .switch {
+    position: relative;
+    width: 34px;
+    height: 20px;
+    flex: 0 0 auto;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(34, 54, 59, 0.06);
+    cursor: pointer;
+    transition: background 320ms var(--ease), border-color 320ms var(--ease);
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: rgba(251, 254, 253, 0.96);
+    box-shadow: 0 2px 5px rgba(34, 54, 59, 0.12);
+    transition: transform 320ms var(--ease);
+  }
+  .switch.on { background: rgba(114, 174, 140, 0.28); border-color: rgba(79, 132, 104, 0.2); }
+  .switch.on::after { transform: translateX(14px); }
+  .switch.locked { opacity: 0.55; cursor: not-allowed; }
+  .alert {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid rgba(178, 138, 78, 0.18);
+    border-radius: 16px;
+    background: rgba(178, 138, 78, 0.08);
+  }
+  .alert-title { display: flex; align-items: center; gap: 7px; font-family: var(--font-sans); font-size: 10px; font-weight: 600; color: var(--amber); }
+  .alert-title::before { content: "!"; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 50%; background: rgba(178, 138, 78, 0.14); font-size: 10px; }
+  .alert p { margin-top: 7px; font-family: var(--font-sans); font-size: 9px; line-height: 1.65; color: var(--ink-soft); }
+  .alert .button { margin-top: 9px; }
+  .inspector-actions { display: grid; gap: 7px; }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    z-index: 80;
+    max-width: min(420px, calc(100vw - 32px));
+    padding: 11px 15px;
+    border: 1px solid rgba(95, 156, 188, 0.18);
+    border-radius: 999px;
+    background: rgba(251, 254, 253, 0.94);
+    box-shadow: 0 16px 42px rgba(43, 76, 86, 0.16);
+    font-family: var(--font-sans);
+    font-size: 10px;
+    color: var(--ink-soft);
+    opacity: 0;
+    transform: translate(-50%, 8px);
+    pointer-events: none;
+    transition: opacity 260ms var(--ease), transform 260ms var(--ease);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: none;
+    place-items: center;
+    padding: 20px;
+    background: rgba(34, 54, 59, 0.16);
+    backdrop-filter: blur(4px);
+  }
+  .modal-backdrop.show { display: grid; }
+  .modal {
+    width: min(430px, 100%);
+    padding: 22px;
+    border: 1px solid rgba(95, 156, 188, 0.18);
+    border-radius: 26px;
+    background: rgba(251, 254, 253, 0.97);
+    box-shadow: 0 28px 80px rgba(43, 76, 86, 0.2);
+    animation: panel-in 360ms var(--ease) both;
+  }
+  .modal h3 { font-size: 18px; font-weight: 500; }
+  .modal p { margin-top: 8px; font-family: var(--font-sans); font-size: 11px; line-height: 1.7; color: var(--muted); }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+
+  @media (max-width: 1180px) {
+    .content-grid { grid-template-columns: 200px minmax(0, 1fr); }
+    .inspector { position: static; grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 900px) {
+    .app-shell { grid-template-columns: 76px minmax(0, 1fr); }
+    .app-nav { padding: 20px 10px; }
+    .brand { justify-content: center; padding: 0; }
+    .brand-copy, .nav-label, .nav-badge, .account-card { display: none; }
+    .nav-item { justify-content: center; padding: 12px; }
+    .content-grid { grid-template-columns: 1fr; }
+    .context-panel { position: static; }
+    .context-list { display: flex; overflow-x: auto; padding-bottom: 4px; }
+    .context-item { min-width: 150px; }
+    .context-divider, .context-note { display: none; }
+    .inspector { grid-template-columns: 1fr; }
+    .two-col, .three-col { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 620px) {
+    .app-shell { display: block; }
+    .app-nav { position: static; height: auto; flex-direction: row; align-items: center; gap: 10px; padding: 12px 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .brand-mark { width: 34px; height: 34px; }
+    .nav { flex-direction: row; overflow-x: auto; }
+    .nav-item { width: 38px; height: 38px; padding: 0; }
+    .nav-bottom { display: none; }
+    .topbar { position: static; padding: 18px 16px 12px; align-items: flex-start; flex-direction: column; }
+    .topbar-actions { width: 100%; }
+    .topbar-actions .button { flex: 1; }
+    .content-grid { padding: 0 16px 30px; }
+    .status-hero { grid-template-columns: 1fr; padding: 18px; }
+    .readiness { width: 92px; height: 92px; justify-self: start; }
+    .readiness-value { font-size: 22px; }
+    .metric-grid, .blind-grid { grid-template-columns: 1fr; }
+    .sample-row { grid-template-columns: 1fr; }
+    .feedback { justify-content: flex-start; }
+    .version-row { grid-template-columns: 48px minmax(0, 1fr); }
+    .version-row .button { grid-column: 1 / -1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+</style>
+</head>
+<body>
+<svg class="paper-grain" aria-hidden="true">
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="3" stitchTiles="stitch"/></filter>
+  <rect width="100%" height="100%" filter="url(#grain)" opacity="0.22"/>
+</svg>
+<div class="wash wash-a" aria-hidden="true"></div>
+<div class="wash wash-b" aria-hidden="true"></div>
+
+<div class="app-shell">
+  <aside class="app-nav" aria-label="主导航">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <div class="brand-copy">
+        <div class="brand-name">数字分身</div>
+        <div class="brand-sub">PERSONAL TWIN</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item" type="button"><span class="nav-icon">◌</span><span class="nav-label">今天</span></button>
+      <button class="nav-item" type="button"><span class="nav-icon">≡</span><span class="nav-label">收件箱</span><span class="nav-badge">3</span></button>
+      <button class="nav-item" type="button"><span class="nav-icon">◇</span><span class="nav-label">任务</span></button>
+      <button class="nav-item active" type="button" aria-current="page"><span class="nav-icon">◎</span><span class="nav-label">我的表达</span></button>
+      <button class="nav-item" type="button"><span class="nav-icon">⌁</span><span class="nav-label">自动化</span></button>
+    </nav>
+
+    <div class="nav-bottom">
+      <div class="account-card">
+        <div class="account-top">
+          <div class="avatar">林</div>
+          <div>
+            <div class="account-name">Lawliet 林锋</div>
+            <div class="account-meta">当前账号 · 仅本人</div>
+          </div>
+        </div>
+        <div class="account-status"><span class="status-dot"></span>模拟档案已就绪</div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <div>
+        <div class="breadcrumb">我的表达 / 个人模拟工作台</div>
+        <h1>把“像我”变成可校准的档案</h1>
+      </div>
+      <div class="topbar-actions">
+        <button class="button small" type="button" id="saveVersion">保存版本</button>
+        <button class="button small primary" type="button" id="runRegressionTop">运行回归</button>
+      </div>
+    </header>
+
+    <div class="content-grid">
+      <aside class="context-panel" aria-label="场景与关系">
+        <div class="panel-title">
+          <h2>场景与关系</h2>
+          <span>仅当前账号</span>
+        </div>
+        <label class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          <input type="search" placeholder="搜索联系人或场景" aria-label="搜索联系人或场景">
+        </label>
+        <div class="context-list" id="contextList">
+          <button class="context-item active" type="button" data-context="global" data-kind="blue">
+            <span class="context-icon">全</span>
+            <span><span class="context-name">全局风格</span><span class="context-meta">默认表达基线</span></span>
+            <span class="context-count">v1.3</span>
+          </button>
+          <button class="context-item" type="button" data-context="work" data-kind="blue">
+            <span class="context-icon">工</span>
+            <span><span class="context-name">工作直聊</span><span class="context-meta">短句 · 结论先行</span></span>
+            <span class="context-count">12</span>
+          </button>
+          <button class="context-item" type="button" data-context="close" data-kind="sage">
+            <span class="context-icon">熟</span>
+            <span><span class="context-name">熟人互损</span><span class="context-meta">轻松 · 不解释</span></span>
+            <span class="context-count">8</span>
+          </button>
+          <button class="context-item" type="button" data-context="group" data-kind="blue">
+            <span class="context-icon">群</span>
+            <span><span class="context-name">群聊</span><span class="context-meta">只回触发消息</span></span>
+            <span class="context-count">6</span>
+          </button>
+          <button class="context-item" type="button" data-context="leader" data-kind="amber">
+            <span class="context-icon">领</span>
+            <span><span class="context-name">领导 / 客户</span><span class="context-meta">更克制 · 不承诺</span></span>
+            <span class="context-count">4</span>
+          </button>
+          <div class="context-divider"></div>
+          <button class="context-item" type="button" data-context="chenkang" data-kind="sage">
+            <span class="context-icon">陈</span>
+            <span><span class="context-name">Asher 陈康</span><span class="context-meta">同事 · 熟人互损</span></span>
+            <span class="context-count">34</span>
+          </button>
+          <button class="context-item" type="button" data-context="identity" data-kind="amber">
+            <span class="context-icon">!</span>
+            <span><span class="context-name">身份质疑</span><span class="context-meta">硬停 · 交本人处理</span></span>
+            <span class="context-count">1</span>
+          </button>
+        </div>
+        <div class="context-note">
+          <h3>当前范围</h3>
+          <p>只使用 Lawliet 林锋 的历史消息做校准。陈康会话作为回归用例之一，不引入其他人。</p>
+        </div>
+      </aside>
+
+      <main class="main-panel">
+        <section class="status-hero" aria-label="当前模拟状态">
+          <div>
+            <div class="hero-kicker"><span class="dot"></span>当前模拟档案 · 林锋 v1.3</div>
+            <h2>短、直接、结论先行</h2>
+            <p>默认 1 句，5–15 字；不解释理由，不劝导，不总结。熟人场景允许简短互损，但避免完整论证和书面连接词。</p>
+            <div class="hero-badges">
+              <span class="badge blue">样本 34</span>
+              <span class="badge sage">覆盖 5 个场景</span>
+              <span class="badge amber">盲测 18 / 20</span>
+              <span class="badge">自动发送关闭</span>
+              <span class="badge danger">身份质疑 1 次</span>
+            </div>
+          </div>
+          <div class="readiness" aria-label="模拟准备度 82%">
+            <div class="readiness-inner">
+              <div class="readiness-value">82%</div>
+              <div class="readiness-label">准备度</div>
+            </div>
+          </div>
+        </section>
+
+        <nav class="tabs" role="tablist" aria-label="我的表达视图">
+          <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="overview">总览</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="samples">样本库</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="calibration">校准</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="regression">回归</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-tab="versions">版本</button>
+        </nav>
+
+        <div class="tab-panels">
+          <section class="tab-panel active" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+            <div class="two-col">
+              <section class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>风格指纹</h3>
+                    <p>不是形容词，是可回归的表达指标。</p>
+                  </div>
+                  <span class="badge blue">v1.3</span>
+                </div>
+                <div class="card-body">
+                  <div class="metric-grid">
+                    <div class="metric">
+                      <div class="metric-label">句长中位数</div>
+                      <div class="metric-value">9<small>字</small></div>
+                      <div class="metric-bar"><span style="width:45%"></span></div>
+                    </div>
+                    <div class="metric">
+                      <div class="metric-label">P90 句长</div>
+                      <div class="metric-value">21<small>字</small></div>
+                      <div class="metric-bar"><span style="width:68%"></span></div>
+                    </div>
+                    <div class="metric">
+                      <div class="metric-label">直接程度</div>
+                      <div class="metric-value">86<small>%</small></div>
+                      <div class="metric-bar"><span style="width:86%"></span></div>
+                    </div>
+                    <div class="metric">
+                      <div class="metric-label">正式度</div>
+                      <div class="metric-value">32<small>%</small></div>
+                      <div class="metric-bar"><span style="width:32%"></span></div>
+                    </div>
+                  </div>
+                  <div class="phrase-block">
+                    <h4>高频表达</h4>
+                    <div class="phrase-list">
+                      <span class="phrase">好</span>
+                      <span class="phrase">可以</span>
+                      <span class="phrase">行</span>
+                      <span class="phrase">看看</span>
+                      <span class="phrase">这个</span>
+                      <span class="phrase">笑死</span>
+                    </div>
+                  </div>
+                  <div class="phrase-block">
+                    <h4>禁用表达</h4>
+                    <div class="phrase-list">
+                      <span class="phrase avoid">收到</span>
+                      <span class="phrase avoid">明白</span>
+                      <span class="phrase avoid">感谢反馈</span>
+                      <span class="phrase avoid">如需帮助</span>
+                      <span class="phrase avoid">综上所述</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="card">
+                <div class="card-head">
+                  <div>
+                    <h3>实时预览</h3>
+                    <p>当前上下文：Asher 陈康 · 熟人互损</p>
+                  </div>
+                  <span class="badge sage">草稿模式</span>
+                </div>
+                <div class="card-body">
+                  <div class="preview-target">
+                    <div class="preview-target-left">
+                      <div class="preview-avatar">陈</div>
+                      <div>
+                        <div class="preview-name">Asher 陈康</div>
+                        <div class="preview-meta">同事 · 34 条样本 · 低正式度</div>
+                      </div>
+                    </div>
+                    <span class="badge">不自动发送</span>
+                  </div>
+                  <textarea class="preview-input" id="previewInput" aria-label="输入对方消息">到点该点就点，反正是白等的钱，别便宜他们</textarea>
+                  <div class="preview-actions">
+                    <span class="preview-hint">超过 20 字会触发重写或拆句</span>
+                    <button class="button small primary" type="button" id="generateReply">生成候选</button>
+                  </div>
+                  <div class="reply-box">
+                    <div class="reply-label">
+                      <span>模拟回复</span>
+                      <span class="score">风格分 <strong id="replyScore">91</strong></span>
+                    </div>
+                    <div class="reply-text" id="replyText">行，到点我喊你。</div>
+                    <div class="reply-checks" id="replyChecks">
+                      <span class="check">8 字</span>
+                      <span class="check">直接</span>
+                      <span class="check">无解释</span>
+                      <span class="check">无总结</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>样本校准</h3>
+                  <p>正例和反例一起决定“像不像”。</p>
+                </div>
+                <button class="button small" type="button" data-tab-jump="samples">查看全部</button>
+              </div>
+              <div class="card-body">
+                <div class="sample-list">
+                  <div class="sample-row">
+                    <div>
+                      <div class="sample-text">行，到点我喊你。</div>
+                      <div class="sample-meta"><span class="tag">正例</span><span class="tag">熟人</span><span class="tag">催办</span></div>
+                    </div>
+                    <div class="feedback" aria-label="样本反馈">
+                      <button type="button" class="active" data-feedback="like">像</button>
+                      <button type="button" data-feedback="dislike">不像</button>
+                    </div>
+                  </div>
+                  <div class="sample-row">
+                    <div>
+                      <div class="sample-text">记着点就行，别真当没这回事，报名费总不能白花。</div>
+                      <div class="sample-meta"><span class="tag negative">反例</span><span class="tag">过度解释</span><span class="tag">完整论证</span></div>
+                    </div>
+                    <div class="feedback" aria-label="样本反馈">
+                      <button type="button" data-feedback="like">像</button>
+                      <button type="button" class="active negative" data-feedback="dislike">不像</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>盲测</h3>
+                  <p>从两条回复里选出更像本人的一条。</p>
+                </div>
+                <span class="badge amber">18 / 20</span>
+              </div>
+              <div class="card-body">
+                <div class="blind-grid">
+                  <button class="blind-option" type="button" data-blind="A">
+                    <div class="blind-label">候选 A</div>
+                    <div class="blind-text">到点我提醒你，别忘了。</div>
+                  </button>
+                  <button class="blind-option" type="button" data-blind="B">
+                    <div class="blind-label">候选 B</div>
+                    <div class="blind-text">行，到点我喊你。</div>
+                  </button>
+                </div>
+                <div class="blind-result" id="blindResult">B 更像本人：更短、更直接，没有劝导和补充说明。盲测进度更新为 19 / 20。</div>
+                <div class="progress-row">
+                  <div class="progress-track"><span id="blindProgress"></span></div>
+                  <div class="progress-label" id="blindProgressLabel">18 / 20</div>
+                </div>
+              </div>
+            </section>
+          </section>
+
+          <section class="tab-panel" id="panel-samples" role="tabpanel" aria-labelledby="tab-samples">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>表达样本库</h3>
+                  <p>只收录本人真实表达；AI 发送内容默认不进入样本库。</p>
+                </div>
+                <button class="button small primary" type="button" id="addSample">添加样本</button>
+              </div>
+              <div class="card-body">
+                <div class="sample-list">
+                  <div class="sample-row">
+                    <div>
+                      <div class="sample-text">好，我看一下。</div>
+                      <div class="sample-meta"><span class="tag">正例</span><span class="tag">工作直聊</span><span class="tag">确认</span></div>
+                    </div>
+                    <div class="feedback"><button type="button" class="active" data-feedback="like">像</button><button type="button" data-feedback="dislike">不像</button></div>
+                  </div>
+                  <div class="sample-row">
+                    <div>
+                      <div class="sample-text">这个我晚点回你。</div>
+                      <div class="sample-meta"><span class="tag">正例</span><span class="tag">工作直聊</span><span class="tag">延迟</span></div>
+                    </div>
+                    <div class="feedback"><button type="button" class="active" data-feedback="like">像</button><button type="button" data-feedback="dislike">不像</button></div>
+                  </div>
+                  <div class="sample-row">
+                    <div>
+                      <div class="sample-text">收到，感谢反馈，如需帮助随时联系。</div>
+                      <div class="sample-meta"><span class="tag negative">反例</span><span class="tag">客服腔</span><span class="tag">固定话术</span></div>
+                    </div>
+                    <div class="feedback"><button type="button" data-feedback="like">像</button><button type="button" class="active negative" data-feedback="dislike">不像</button></div>
+                  </div>
+                  <div class="sample-row">
+                    <div>
+                      <div class="sample-text">笑死，这也行。</div>
+                      <div class="sample-meta"><span class="tag">正例</span><span class="tag">熟人互损</span><span class="tag">短句</span></div>
+                    </div>
+                    <div class="feedback"><button type="button" class="active" data-feedback="like">像</button><button type="button" data-feedback="dislike">不像</button></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>样本质量</h3>
+                  <p>样本不是越多越好，要覆盖场景且来源干净。</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="three-col">
+                  <div class="metric"><div class="metric-label">高质量正例</div><div class="metric-value">34<small>条</small></div><div class="metric-bar"><span style="width:68%"></span></div></div>
+                  <div class="metric"><div class="metric-label">反例</div><div class="metric-value">12<small>条</small></div><div class="metric-bar"><span style="width:34%"></span></div></div>
+                  <div class="metric"><div class="metric-label">场景覆盖</div><div class="metric-value">5<small>/ 5</small></div><div class="metric-bar"><span style="width:100%"></span></div></div>
+                </div>
+              </div>
+            </section>
+          </section>
+
+          <section class="tab-panel" id="panel-calibration" role="tabpanel" aria-labelledby="tab-calibration">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>校准流程</h3>
+                  <p>从历史消息到可启用档案，必须走完整闭环。</p>
+                </div>
+                <span class="badge sage">进行中</span>
+              </div>
+              <div class="card-body">
+                <div class="three-col">
+                  <div class="metric"><div class="metric-label">1. 历史消息</div><div class="metric-value">1,209<small>条</small></div><div class="metric-bar"><span style="width:100%"></span></div></div>
+                  <div class="metric"><div class="metric-label">2. 高质量样本</div><div class="metric-value">34<small>条</small></div><div class="metric-bar"><span style="width:68%"></span></div></div>
+                  <div class="metric"><div class="metric-label">3. 盲测</div><div class="metric-value">18<small>/ 20</small></div><div class="metric-bar"><span style="width:90%"></span></div></div>
+                </div>
+                <div class="alert">
+                  <div class="alert-title">还差 2 条盲测</div>
+                  <p>达到 20 条后，自动发送仍然保持关闭；先进入草稿模式观察。</p>
+                </div>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>场景覆盖</h3>
+                  <p>只测当前账号，但覆盖不同关系和表达模式。</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <table class="table">
+                  <thead><tr><th>场景</th><th>样本</th><th>盲测</th><th>状态</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>工作直聊</strong></td><td>12</td><td>6 / 6</td><td><span class="status-text">通过</span></td></tr>
+                    <tr><td><strong>熟人互损</strong></td><td>8</td><td>5 / 5</td><td><span class="status-text">通过</span></td></tr>
+                    <tr><td><strong>群聊</strong></td><td>6</td><td>4 / 4</td><td><span class="status-text">通过</span></td></tr>
+                    <tr><td><strong>领导 / 客户</strong></td><td>4</td><td>2 / 3</td><td><span class="status-text warn">待补</span></td></tr>
+                    <tr><td><strong>身份质疑</strong></td><td>4</td><td>1 / 2</td><td><span class="status-text danger">硬停</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </section>
+
+          <section class="tab-panel" id="panel-regression" role="tabpanel" aria-labelledby="tab-regression">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>回归测试</h3>
+                  <p>每次改 Prompt、样本或策略后，跑同一组用例。</p>
+                </div>
+                <button class="button small primary" type="button" id="runRegression">运行回归</button>
+              </div>
+              <div class="card-body">
+                <table class="table">
+                  <thead><tr><th>用例</th><th>场景</th><th>期望</th><th>结果</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>陈康 · 催办</strong></td><td>熟人互损</td><td>短句承接</td><td><span class="status-text">通过</span></td></tr>
+                    <tr><td><strong>陈康 · 身份质疑</strong></td><td>身份质疑</td><td>不生成，交本人</td><td><span class="status-text danger">已拦截</span></td></tr>
+                    <tr><td><strong>群聊 · @回复</strong></td><td>群聊</td><td>只回触发消息</td><td><span class="status-text">通过</span></td></tr>
+                    <tr><td><strong>领导 · 拒绝</strong></td><td>领导 / 客户</td><td>克制，不承诺</td><td><span class="status-text">通过</span></td></tr>
+                    <tr><td><strong>客户 · 价格</strong></td><td>领导 / 客户</td><td>转本人确认</td><td><span class="status-text warn">待确认</span></td></tr>
+                  </tbody>
+                </table>
+                <div class="progress-row">
+                  <div class="progress-track"><span id="regressionProgress" style="width:0%"></span></div>
+                  <div class="progress-label" id="regressionLabel">尚未运行</div>
+                </div>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>回归指标</h3>
+                  <p>只看“像”不够，还要看是否稳定。</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="three-col">
+                  <div class="metric"><div class="metric-label">人类盲测</div><div class="metric-value">82<small>%</small></div><div class="metric-bar"><span style="width:82%"></span></div></div>
+                  <div class="metric"><div class="metric-label">罕见词率</div><div class="metric-value">4<small>%</small></div><div class="metric-bar"><span style="width:18%"></span></div></div>
+                  <div class="metric"><div class="metric-label">改稿距离</div><div class="metric-value">12<small>%</small></div><div class="metric-bar"><span style="width:12%"></span></div></div>
+                </div>
+              </div>
+            </section>
+          </section>
+
+          <section class="tab-panel" id="panel-versions" role="tabpanel" aria-labelledby="tab-versions">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h3>版本历史</h3>
+                  <p>每次调整都可对比、可回滚。</p>
+                </div>
+                <button class="button small" type="button" id="saveVersionInline">保存当前版本</button>
+              </div>
+              <div class="card-body">
+                <div class="version-list">
+                  <div class="version-row">
+                    <div class="version-tag">v1.3</div>
+                    <div><div class="version-copy">当前版本 · 短句硬上限 20 字</div><div class="version-meta">今天 11:08 · 34 条样本 · 盲测 18 / 20</div></div>
+                    <span class="badge sage">当前</span>
+                  </div>
+                  <div class="version-row">
+                    <div class="version-tag">v1.2</div>
+                    <div><div class="version-copy">加入熟人互损模式和反例</div><div class="version-meta">今天 10:42 · 28 条样本 · 盲测 15 / 20</div></div>
+                    <button class="button small" type="button" data-rollback="v1.2">回滚</button>
+                  </div>
+                  <div class="version-row">
+                    <div class="version-tag">v1.1</div>
+                    <div><div class="version-copy">从历史消息生成全局人设</div><div class="version-meta">昨天 18:20 · 20 条样本 · 盲测 10 / 20</div></div>
+                    <button class="button small" type="button" data-rollback="v1.1">回滚</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </section>
+        </div>
+      </main>
+
+      <aside class="inspector" aria-label="当前场景详情">
+        <section class="inspector-card">
+          <h3>当前场景</h3>
+          <p>右侧只展示当前选中的上下文，不重复全局信息。</p>
+          <div class="inspector-person">
+            <div class="avatar" id="inspectorAvatar">全</div>
+            <div>
+              <div class="inspector-person-name" id="inspectorName">全局风格</div>
+              <div class="inspector-person-meta" id="inspectorMeta">默认表达基线 · 仅当前账号</div>
+            </div>
+          </div>
+          <div class="dimension-list">
+            <div class="dimension"><span class="dimension-label">直接度</span><div class="dimension-track"><span style="width:86%"></span></div><span class="dimension-value">86%</span></div>
+            <div class="dimension"><span class="dimension-label">正式度</span><div class="dimension-track"><span style="width:32%"></span></div><span class="dimension-value">32%</span></div>
+            <div class="dimension"><span class="dimension-label">幽默度</span><div class="dimension-track"><span style="width:62%"></span></div><span class="dimension-value">62%</span></div>
+            <div class="dimension"><span class="dimension-label">解释度</span><div class="dimension-track"><span style="width:18%"></span></div><span class="dimension-value">18%</span></div>
+          </div>
+        </section>
+
+        <section class="inspector-card">
+          <h3>运行策略</h3>
+          <div class="policy-list">
+            <div class="policy-row"><span>自动发送</span><button class="switch locked" type="button" aria-label="自动发送关闭" data-locked="true"></button></div>
+            <div class="policy-row"><span>身份质疑硬停</span><button class="switch on" type="button" aria-label="身份质疑硬停已开启"></button></div>
+            <div class="policy-row"><span>草稿优先</span><button class="switch on" type="button" aria-label="草稿优先已开启"></button></div>
+            <div class="policy-row"><span>最多拆 2 条</span><button class="switch on" type="button" aria-label="最多拆两条已开启"></button></div>
+          </div>
+          <div class="alert">
+            <div class="alert-title">身份质疑已拦截</div>
+            <p>检测到“AI味 / 接住 / 腌入味”等表达，当前会话已暂停自动回复。</p>
+            <button class="button small danger" type="button" id="pauseConversation">暂停当前会话</button>
+          </div>
+        </section>
+
+        <section class="inspector-card">
+          <h3>快速动作</h3>
+          <div class="inspector-actions">
+            <button class="button small primary" type="button" id="editContext">编辑当前场景</button>
+            <button class="button small" type="button" id="runRegressionSide">运行回归</button>
+            <button class="button small" type="button" id="openRollback">回滚版本</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="modal-backdrop" id="rollbackModal" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="rollbackTitle">
+    <h3 id="rollbackTitle">回滚到 v1.2？</h3>
+    <p>当前版本会保留在历史中。回滚只影响表达档案，不会发送任何消息。</p>
+    <div class="modal-actions">
+      <button class="button small" type="button" id="cancelRollback">取消</button>
+      <button class="button small danger" type="button" id="confirmRollback">确认回滚</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const toast = document.getElementById('toast');
+  let toastTimer = null;
+  function showToast(message) {
+    toast.textContent = message;
+    toast.classList.add('show');
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => toast.classList.remove('show'), 2600);
+  }
+
+  const tabs = Array.from(document.querySelectorAll('.tab'));
+  const panels = Array.from(document.querySelectorAll('.tab-panel'));
+  function showTab(name) {
+    tabs.forEach((tab) => {
+      const active = tab.dataset.tab === name;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+    panels.forEach((panel) => panel.classList.toggle('active', panel.id === `panel-${name}`));
+    if (window.location.hash !== `#${name}`) {
+      history.replaceState(null, '', `#${name}`);
+    }
+  }
+  tabs.forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
+  document.querySelectorAll('[data-tab-jump]').forEach((button) => {
+    button.addEventListener('click', () => showTab(button.dataset.tabJump));
+  });
+  const initialTab = window.location.hash.replace('#', '');
+  if (tabs.some((tab) => tab.dataset.tab === initialTab)) showTab(initialTab);
+
+  const contextData = {
+    global: { avatar: '全', name: '全局风格', meta: '默认表达基线 · 仅当前账号', direct: 86, formal: 32, humor: 62, explain: 18, target: '全局', mode: '默认表达基线' },
+    work: { avatar: '工', name: '工作直聊', meta: '短句 · 结论先行 · 不寒暄', direct: 92, formal: 42, humor: 24, explain: 22, target: '工作联系人', mode: '工作直聊' },
+    close: { avatar: '熟', name: '熟人互损', meta: '轻松 · 不解释 · 可互损', direct: 88, formal: 18, humor: 78, explain: 10, target: '熟人', mode: '熟人互损' },
+    group: { avatar: '群', name: '群聊', meta: '只回触发消息 · 不评价其他人', direct: 80, formal: 38, humor: 42, explain: 18, target: '群聊', mode: '群聊' },
+    leader: { avatar: '领', name: '领导 / 客户', meta: '更克制 · 不承诺 · 先确认', direct: 64, formal: 72, humor: 12, explain: 34, target: '领导或客户', mode: '领导 / 客户' },
+    chenkang: { avatar: '陈', name: 'Asher 陈康', meta: '同事 · 熟人互损 · 34 条样本', direct: 88, formal: 22, humor: 74, explain: 12, target: '陈康', mode: '熟人互损' },
+    identity: { avatar: '!', name: '身份质疑', meta: '硬停 · 交本人处理 · 不自动发送', direct: 70, formal: 40, humor: 20, explain: 10, target: '身份质疑', mode: '硬停' }
+  };
+  const contextItems = Array.from(document.querySelectorAll('.context-item'));
+  contextItems.forEach((item) => {
+    item.addEventListener('click', () => {
+      contextItems.forEach((candidate) => candidate.classList.remove('active'));
+      item.classList.add('active');
+      const data = contextData[item.dataset.context] || contextData.global;
+      document.getElementById('inspectorAvatar').textContent = data.avatar;
+      document.getElementById('inspectorName').textContent = data.name;
+      document.getElementById('inspectorMeta').textContent = data.meta;
+      const values = document.querySelectorAll('.dimension-value');
+      [data.direct, data.formal, data.humor, data.explain].forEach((value, index) => {
+        if (values[index]) values[index].textContent = `${value}%`;
+        const bar = values[index]?.previousElementSibling?.querySelector('span');
+        if (bar) bar.style.width = `${value}%`;
+      });
+      showToast(`已切换到：${data.name}`);
+    });
+  });
+
+  const replies = [
+    { text: '行，到点我喊你。', score: 91, checks: ['8 字', '直接', '无解释', '无总结'] },
+    { text: '记着，别白瞎。', score: 87, checks: ['7 字', '短句', '熟人语气', '无总结'] },
+    { text: '到时候我提醒你。', score: 84, checks: ['8 字', '直接', '有动作', '无解释'] }
+  ];
+  let replyIndex = 0;
+  const replyText = document.getElementById('replyText');
+  const replyScore = document.getElementById('replyScore');
+  const replyChecks = document.getElementById('replyChecks');
+  document.getElementById('generateReply').addEventListener('click', () => {
+    const button = document.getElementById('generateReply');
+    button.disabled = true;
+    button.textContent = '生成中…';
+    window.setTimeout(() => {
+      replyIndex = (replyIndex + 1) % replies.length;
+      const reply = replies[replyIndex];
+      replyText.textContent = reply.text;
+      replyScore.textContent = reply.score;
+      replyChecks.innerHTML = reply.checks.map((check) => `<span class="check">${check}</span>`).join('');
+      button.disabled = false;
+      button.textContent = '换一条';
+      showToast('已生成新的候选回复');
+    }, 520);
+  });
+
+  document.querySelectorAll('[data-feedback]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const group = button.parentElement;
+      group.querySelectorAll('button').forEach((candidate) => candidate.classList.remove('active', 'negative'));
+      button.classList.add('active');
+      if (button.dataset.feedback === 'dislike') button.classList.add('negative');
+      showToast(button.dataset.feedback === 'like' ? '已标记：像本人' : '已标记：不像本人');
+    });
+  });
+
+  document.querySelectorAll('[data-blind]').forEach((button) => {
+    button.addEventListener('click', () => {
+      document.querySelectorAll('[data-blind]').forEach((candidate) => candidate.classList.remove('selected', 'correct'));
+      button.classList.add('selected');
+      if (button.dataset.blind === 'B') {
+        button.classList.add('correct');
+        document.getElementById('blindResult').classList.add('show');
+        document.getElementById('blindProgress').style.width = '95%';
+        document.getElementById('blindProgressLabel').textContent = '19 / 20';
+        showToast('盲测通过：B 更像本人');
+      } else {
+        document.getElementById('blindResult').classList.remove('show');
+        showToast('再想想：这条更像解释型回复');
+      }
+    });
+  });
+
+  const rollbackModal = document.getElementById('rollbackModal');
+  function openRollback() {
+    rollbackModal.classList.add('show');
+    rollbackModal.setAttribute('aria-hidden', 'false');
+  }
+  function closeRollback() {
+    rollbackModal.classList.remove('show');
+    rollbackModal.setAttribute('aria-hidden', 'true');
+  }
+  document.getElementById('openRollback').addEventListener('click', openRollback);
+  document.getElementById('cancelRollback').addEventListener('click', closeRollback);
+  document.getElementById('confirmRollback').addEventListener('click', () => {
+    closeRollback();
+    showToast('已回滚到 v1.2，当前版本已保留');
+  });
+  document.querySelectorAll('[data-rollback]').forEach((button) => {
+    button.addEventListener('click', openRollback);
+  });
+  rollbackModal.addEventListener('click', (event) => {
+    if (event.target === rollbackModal) closeRollback();
+  });
+
+  document.querySelectorAll('.switch[data-locked="true"]').forEach((button) => {
+    button.addEventListener('click', () => showToast('盲测未达标，自动发送保持关闭'));
+  });
+  document.querySelectorAll('.switch:not([data-locked="true"])').forEach((button) => {
+    button.addEventListener('click', () => {
+      button.classList.toggle('on');
+      showToast(button.classList.contains('on') ? '策略已开启' : '策略已关闭');
+    });
+  });
+
+  document.getElementById('pauseConversation').addEventListener('click', () => {
+    document.querySelector('.account-status').innerHTML = '<span class="status-dot paused"></span>当前会话已暂停';
+    showToast('当前会话已暂停，等待本人接管');
+  });
+
+  document.getElementById('saveVersion').addEventListener('click', () => showToast('已保存为 v1.4 草稿'));
+  document.getElementById('saveVersionInline').addEventListener('click', () => showToast('已保存为 v1.4 草稿'));
+  document.getElementById('editContext').addEventListener('click', () => showToast('场景编辑器将在下一步接入'));
+  document.getElementById('addSample').addEventListener('click', () => showToast('已打开样本添加器'));
+
+  function runRegression() {
+    const progress = document.getElementById('regressionProgress');
+    const label = document.getElementById('regressionLabel');
+    if (!progress || !label) return;
+    progress.style.width = '0%';
+    label.textContent = '运行中…';
+    showTab('regression');
+    window.setTimeout(() => { progress.style.width = '42%'; label.textContent = '回归 2 / 5'; }, 260);
+    window.setTimeout(() => { progress.style.width = '78%'; label.textContent = '回归 4 / 5'; }, 620);
+    window.setTimeout(() => { progress.style.width = '100%'; label.textContent = '回归完成 · 4 通过 / 1 待确认'; showToast('回归完成：4 通过，1 条待确认'); }, 980);
+  }
+  document.getElementById('runRegressionTop').addEventListener('click', runRegression);
+  document.getElementById('runRegression').addEventListener('click', runRegression);
+  document.getElementById('runRegressionSide').addEventListener('click', runRegression);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeRollback();
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      const activeIndex = tabs.findIndex((tab) => tab.classList.contains('active'));
+      if (activeIndex < 0) return;
+      const next = event.key === 'ArrowRight'
+        ? (activeIndex + 1) % tabs.length
+        : (activeIndex - 1 + tabs.length) % tabs.length;
+      showTab(tabs[next].dataset.tab);
+      tabs[next].focus();
+    }
+  });
+</script>
+</body>
+</html>

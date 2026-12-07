@@ -23,6 +23,7 @@ const data: TwinData = {
   agents: [],
   dws: null,
   memory: null,
+  autoReply: null,
   tasks: [task],
   loading: false,
   error: null,
@@ -31,9 +32,10 @@ const data: TwinData = {
 };
 
 describe('Dashboard', () => {
-  it('任务行只展示一次任务状态', () => {
+  it('首页优先展示待你决定和待你验收', () => {
     render(<Dashboard data={data} onNavigate={vi.fn()} onOpenTask={vi.fn()} />);
 
-    expect(screen.getAllByText('待验收')).toHaveLength(1);
+    expect(screen.getAllByText('待你决定').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('待你验收').length).toBeGreaterThan(0);
   });
 });

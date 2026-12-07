@@ -1150,6 +1150,27 @@ fn open_web_link(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn choose_directory(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let selected = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("选择媒体目录")
+            .blocking_pick_folder();
+        selected
+            .map(|path| {
+                path.into_path()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn open_cached_media(
     state: tauri::State<'_, ServiceProcess>,
     filename: String,
@@ -1636,6 +1657,7 @@ pub fn run() {
             set_pending_count,
             notify_pending,
             save_json,
+            choose_directory,
             open_web_link,
             open_cached_media,
             get_autostart,

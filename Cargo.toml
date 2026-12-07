@@ -13,6 +13,7 @@ axum = { version = "0.8", features = ["ws"] }
 chrono = { version = "0.4", features = ["serde"] }
 grafeo = { version = "0.6.3", default-features = false, features = ["lpg", "ai"] }
 futures-util = "0.3"
+fs2 = "0.4"
 clap = { version = "4", features = ["derive", "env"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,6 +24,7 @@ argon2 = "0.5"
 base64 = "0.22"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.43", features = ["backup", "bundled-sqlcipher-vendored-openssl", "chrono", "serde_json"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "process", "sync", "time", "fs", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }

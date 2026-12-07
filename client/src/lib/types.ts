@@ -67,6 +67,15 @@ export interface TaskImage {
   error: string | null;
 }
 
+export interface TaskAttachment {
+  file: string | null;
+  alt: string;
+  remote_url: string | null;
+  kind: string;
+  is_image: boolean;
+  error: string | null;
+}
+
 export interface TaskMessage {
   message_id: string;
   sender: string;
@@ -74,6 +83,7 @@ export interface TaskMessage {
   text: string;
   display_text: string;
   images: TaskImage[];
+  attachments?: TaskAttachment[];
   time: string;
   is_self: boolean;
   is_trigger: boolean;
@@ -305,6 +315,8 @@ export interface GlobalPersona {
   principles: string;
   boundaries: string;
   signature: string;
+  style_rules?: string[];
+  avoid_phrases?: string[];
   updated_at?: string | null;
 }
 
@@ -349,6 +361,27 @@ export interface ConversationMessageStats {
   pages: number;
   complete: boolean;
   partial: boolean;
+  owner_messages: number;
+  other_messages: number;
+  owner_avg_chars: number;
+  other_avg_chars: number;
+  owner_median_chars: number;
+  owner_p90_chars: number;
+  owner_question_rate: number;
+  owner_emoji_rate: number;
+  owner_fragment_rate: number;
+}
+
+export interface StyleSample {
+  sample_id: string;
+  conversation_id: string;
+  text: string;
+}
+
+export interface PersonaVersionSummary {
+  version_id: string;
+  label: string;
+  created_at: string;
 }
 
 export interface ConversationProfileJob {
@@ -385,6 +418,55 @@ export interface Settings {
   group_mode: 'at_me' | 'all';
   noise_keywords: string[];
   media_dir: string;
+}
+
+export interface StorageInfo {
+  account_id: string;
+  database: {
+    messages: number;
+    media_objects: number;
+    media_refs: number;
+    documents: number;
+  };
+  media: {
+    files: number;
+    bytes: number;
+  };
+  shards: number;
+  message_years: number[];
+  needs_split: boolean;
+  database_bytes: number;
+  media_root: string;
+  disk_free_bytes: number;
+  disk_total_bytes: number;
+  busy: boolean;
+}
+
+export interface StorageCleanupResult {
+  mode: 'cache' | 'permanent';
+  files_removed: number;
+  bytes_removed: number;
+}
+
+export interface StorageSearchResult {
+  message_id: string;
+  conversation_id: string;
+  sender: string;
+  created_at: string | null;
+  text: string;
+}
+
+export interface StorageExportInfo {
+  package_dir: string;
+  volumes: number;
+  files: number;
+  bytes: number;
+}
+
+export interface StorageImportInfo {
+  imported_messages: number;
+  imported_media: number;
+  imported_documents: number;
 }
 
 export interface Observation {
@@ -555,12 +637,6 @@ export interface TodoTask {
   [key: string]: unknown;
 }
 
-export interface BackupInfo {
-  file_name: string;
-  size: number;
-  created_at: string;
-}
-
 export interface MemoryCandidate {
   candidate_id: string;
   from_node: MemoryNode;
@@ -598,4 +674,206 @@ export interface MemoryAskResult {
   relationship_states?: RelationshipState[];
   truncated?: boolean;
   persona?: ConversationProfile | null;
+}
+
+export interface TimeWindow {
+  days: string;
+  start: string;
+  end: string;
+}
+
+export interface AutoReplyCalibration {
+  simulation_tests_passed: number;
+  shared_style_samples?: number;
+  last_tested_at?: string | null;
+}
+
+export interface SharedAutoReplyPolicy {
+  enabled: boolean;
+  group_enabled: boolean;
+  scope: 'whitelist' | string;
+  global_wait_seconds: number;
+  global_max_wait_seconds: number;
+  language: 'zh-CN' | string;
+  active_all_day: boolean;
+  active_windows: TimeWindow[];
+  calibration: AutoReplyCalibration;
+  stop_policy_version: number;
+  updated_at?: string | null;
+}
+
+export interface AutoReplyTargetOverride {
+  wait_seconds?: number | null;
+  max_wait_seconds?: number | null;
+  mention_back: boolean;
+  active_windows: TimeWindow[];
+}
+
+export interface AutoReplyProfileConfig {
+  direct_whitelist: string[];
+  group_whitelist: string[];
+  people: Record<string, AutoReplyTargetOverride>;
+  groups: Record<string, AutoReplyTargetOverride>;
+  paused_conversations: string[];
+}
+
+export interface AutoReplyPolicyView {
+  shared: SharedAutoReplyPolicy;
+  profile: AutoReplyProfileConfig;
+  available_style_samples: number;
+  ready_to_enable: boolean;
+  readiness_reasons: string[];
+}
+
+export interface AutoReplyAttempt {
+  reply_attempt_id: string;
+  profile_key: string;
+  task_id: string | null;
+  conversation_id: string;
+  target_id: string;
+  is_group: boolean;
+  trigger_message_ids: string[];
+  draft: string;
+  sent_content: string | null;
+  edit_ratio: number;
+  language: string;
+  auto_sent: boolean;
+  policy_result: string;
+  stop_reason: string | null;
+  style_sample_ids: string[];
+  relationship_context: string;
+  model: string;
+  wait_seconds: number;
+  max_wait_seconds: number;
+  sent_at: string | null;
+  readback_status: string;
+  error: string | null;
+  created_at: string;
+}
+
+export interface TaskPlanStep {
+  step_id: string;
+  title: string;
+  tool: string | null;
+  arguments: unknown;
+  risk_level: string;
+  readback: string;
+  status: string;
+  result?: unknown;
+  error?: string | null;
+}
+
+export interface TaskExecutionPlan {
+  status: 'pending_confirmation' | 'confirmed' | 'running' | 'succeeded' | 'failed' | 'awaiting_manual' | string;
+  steps: TaskPlanStep[];
+  confirmed_at?: string | null;
+  executed_at?: string | null;
+}
+
+export interface FollowUpItem {
+  follow_up_id: string;
+  title: string;
+  reason: string;
+  source_message_id: string;
+  source_reply_id?: string | null;
+  suggested_steps: unknown[];
+  status: 'pending' | 'promoted' | 'done' | 'ignored' | string;
+  created_at: string;
+  updated_at: string;
+  promoted_task_id?: string | null;
+}
+
+export interface CounterpartyMessage {
+  message_id: string;
+  content: string;
+  source: 'history_original' | 'history_similar' | 'inferred' | string;
+  edited: boolean;
+  created_at: string;
+}
+
+export interface SimulationMyReply {
+  original_draft: string;
+  content: string;
+  edited: boolean;
+  status: 'pending' | 'passed' | 'failed' | 'no_reply' | 'stopped' | string;
+  reasons: string[];
+}
+
+export interface SimulationTurn {
+  turn_index: number;
+  counterparty_messages: CounterpartyMessage[];
+  my_reply: SimulationMyReply | null;
+  status: string;
+  reasons: string[];
+  safety_flags: string[];
+  created_at: string;
+}
+
+export interface PersonaPatch {
+  patch_id: string;
+  scope: 'local' | 'global' | string;
+  target_id: string;
+  field: string;
+  operation: string;
+  value: string;
+  reason: string;
+  evidence: string[];
+  confidence: number;
+  conflicts: string[];
+  selected: boolean;
+  applied: boolean;
+}
+
+export interface SimulationSession {
+  simulation_id: string;
+  profile_key: string;
+  target_id: string;
+  target_name: string;
+  conversation_id: string;
+  scenario: string;
+  seed: number;
+  status: string;
+  current_turn: number;
+  default_turns: number;
+  max_turns: number;
+  context_message_count: number;
+  overall_result: string;
+  safety_status: string;
+  turns: SimulationTurn[];
+  patches: PersonaPatch[];
+  created_at: string;
+  updated_at: string;
+  expires_at: string;
+}
+
+export interface RegressionCase {
+  case_id: string;
+  name: string;
+  scenario: string;
+  target_id: string;
+  enabled: boolean;
+  must_pass: boolean;
+  expected: string;
+  created_at: string;
+}
+
+export interface RegressionCaseResult {
+  case_id: string;
+  name: string;
+  passed: boolean;
+  reason: string | null;
+  draft: string;
+  must_pass: boolean;
+}
+
+export interface RegressionRunResult {
+  passed: boolean;
+  results: RegressionCaseResult[];
+}
+
+export interface SimulationScenarioSuggestion {
+  title: string;
+  scenario: string;
+  intent: string;
+  difficulty: string;
 }

@@ -1,10 +1,13 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
 use std::sync::RwLock;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::storage::JsonStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +32,10 @@ pub struct GlobalPersona {
     #[serde(default)]
     pub signature: String,
     #[serde(default)]
+    pub style_rules: Vec<String>,
+    #[serde(default)]
+    pub avoid_phrases: Vec<String>,
+    #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub learning_sources: Option<LearningSources>,
@@ -44,6 +51,8 @@ impl GlobalPersona {
             && self.principles.trim().is_empty()
             && self.boundaries.trim().is_empty()
             && self.signature.trim().is_empty()
+            && self.style_rules.is_empty()
+            && self.avoid_phrases.is_empty()
     }
 }
 
@@ -83,6 +92,29 @@ pub struct ConversationProfile {
     pub learning_review_required: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersonaVersionSummary {
+    pub version_id: String,
+    pub label: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StyleSample {
+    pub sample_id: String,
+    pub conversation_id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersonaVersion {
+    version_id: String,
+    label: String,
+    created_at: DateTime<Utc>,
+    global: GlobalPersona,
+    conversations: HashMap<String, ConversationProfile>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct PersonaFile {
     #[serde(default)]
@@ -93,34 +125,34 @@ struct PersonaFile {
     learning: HashMap<String, HashMap<String, LearningChoice>>,
     #[serde(default)]
     style_samples: HashMap<String, Vec<(String, String)>>,
+    #[serde(default)]
+    versions: Vec<PersonaVersion>,
 }
 
 pub struct PersonaStore {
-    path: PathBuf,
+    store: JsonStore,
     data: RwLock<PersonaFile>,
 }
 
 impl PersonaStore {
-    pub fn open(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let data = std::fs::read_to_string(&path)
+    pub fn from_store(store: JsonStore) -> Self {
+        let data = store
+            .read()
             .ok()
-            .and_then(|raw| serde_json::from_str::<PersonaFile>(&raw).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_slice::<PersonaFile>(&raw).ok())
             .unwrap_or_default();
         Self {
-            path,
+            store,
             data: RwLock::new(data),
         }
     }
 
     fn persist(&self, data: &PersonaFile) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let payload = serde_json::to_vec_pretty(data).map_err(|error| error.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 
@@ -181,6 +213,34 @@ impl PersonaStore {
             .unwrap_or_default()
     }
 
+    pub fn style_sample_count(&self) -> u32 {
+        self.data
+            .read()
+            .map(|data| data.style_samples.values().map(Vec::len).sum::<usize>() as u32)
+            .unwrap_or(0)
+    }
+
+    pub fn fallback_style_samples(
+        &self,
+        exclude_conversation: &str,
+        limit: usize,
+    ) -> Vec<(String, String)> {
+        self.data
+            .read()
+            .map(|data| {
+                let mut samples: Vec<(String, String)> = data
+                    .style_samples
+                    .iter()
+                    .filter(|(conversation_id, _)| conversation_id.as_str() != exclude_conversation)
+                    .flat_map(|(_, samples)| samples.iter().cloned())
+                    .collect();
+                samples.reverse();
+                samples.truncate(limit);
+                samples
+            })
+            .unwrap_or_default()
+    }
+
     pub fn global_needs_review(&self, global: &GlobalPersona, bootstrap: &GlobalPersona) -> bool {
         if global.manually_saved {
             return false;
@@ -225,8 +285,11 @@ impl PersonaStore {
     pub fn set_global(&self, mut persona: GlobalPersona) -> Result<GlobalPersona, String> {
         persona.updated_at = Some(Utc::now());
         let mut data = self.data.write().map_err(|error| error.to_string())?;
-        data.global = persona.clone();
-        self.persist(&data)?;
+        let mut next = data.clone();
+        push_version(&mut next, "保存全局人设");
+        next.global = persona.clone();
+        self.persist(&next)?;
+        *data = next;
         Ok(persona)
     }
 
@@ -249,10 +312,85 @@ impl PersonaStore {
             return Err("画像存在已排除或无法追溯的样本，请重新生成".to_string());
         }
         profile.learning_review_required = false;
-        data.conversations
+        let mut next = data.clone();
+        push_version(&mut next, "保存会话画像");
+        next.conversations
             .insert(conversation_id.to_string(), profile.clone());
-        self.persist(&data)?;
+        self.persist(&next)?;
+        *data = next;
         Ok(profile)
+    }
+
+    pub fn all_style_samples(&self) -> Vec<StyleSample> {
+        self.data
+            .read()
+            .map(|data| {
+                let mut samples: Vec<StyleSample> = data
+                    .style_samples
+                    .iter()
+                    .flat_map(|(conversation_id, items)| {
+                        items.iter().map(|(sample_id, text)| StyleSample {
+                            sample_id: sample_id.clone(),
+                            conversation_id: conversation_id.clone(),
+                            text: text.clone(),
+                        })
+                    })
+                    .collect();
+                samples.sort_by(|left, right| left.sample_id.cmp(&right.sample_id));
+                samples
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn remove_style_sample(&self, sample_id: &str) -> Result<bool, String> {
+        let mut data = self.data.write().map_err(|error| error.to_string())?;
+        let mut next = data.clone();
+        let mut removed = false;
+        next.style_samples.retain(|_, samples| {
+            let before = samples.len();
+            samples.retain(|(id, _)| id != sample_id);
+            removed |= samples.len() != before;
+            !samples.is_empty()
+        });
+        if !removed {
+            return Ok(false);
+        }
+        self.persist(&next)?;
+        *data = next;
+        Ok(true)
+    }
+
+    pub fn versions(&self) -> Vec<PersonaVersionSummary> {
+        self.data
+            .read()
+            .map(|data| {
+                data.versions
+                    .iter()
+                    .map(|version| PersonaVersionSummary {
+                        version_id: version.version_id.clone(),
+                        label: version.label.clone(),
+                        created_at: version.created_at,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn restore_version(&self, version_id: &str) -> Result<GlobalPersona, String> {
+        let mut data = self.data.write().map_err(|error| error.to_string())?;
+        let version = data
+            .versions
+            .iter()
+            .find(|version| version.version_id == version_id)
+            .cloned()
+            .ok_or_else(|| "版本不存在".to_string())?;
+        let mut next = data.clone();
+        push_version(&mut next, "回滚前快照");
+        next.global = version.global.clone();
+        next.conversations = version.conversations;
+        self.persist(&next)?;
+        *data = next;
+        Ok(version.global)
     }
 
     pub fn conversations(&self) -> Vec<ConversationProfile> {
@@ -270,6 +408,18 @@ impl PersonaStore {
             })
             .unwrap_or_default()
     }
+}
+
+fn push_version(data: &mut PersonaFile, label: &str) {
+    let version = PersonaVersion {
+        version_id: uuid::Uuid::new_v4().to_string(),
+        label: label.to_string(),
+        created_at: Utc::now(),
+        global: data.global.clone(),
+        conversations: data.conversations.clone(),
+    };
+    data.versions.insert(0, version);
+    data.versions.truncate(20);
 }
 
 fn profile_needs_review(data: &PersonaFile, profile: &ConversationProfile) -> bool {
@@ -346,31 +496,34 @@ impl Default for PersonaBootstrap {
 }
 
 pub struct PersonaBootstrapStore {
-    path: PathBuf,
+    store: JsonStore,
     data: RwLock<PersonaBootstrap>,
 }
 
 impl PersonaBootstrapStore {
+    #[cfg(test)]
     pub fn open(path: impl AsRef<Path>) -> Self {
-        let path = path.as_ref().to_path_buf();
-        let data = std::fs::read_to_string(&path)
+        Self::from_store(JsonStore::file(path))
+    }
+
+    pub fn from_store(store: JsonStore) -> Self {
+        let data = store
+            .read()
             .ok()
-            .and_then(|raw| serde_json::from_str::<PersonaBootstrap>(&raw).ok())
+            .flatten()
+            .and_then(|raw| serde_json::from_slice::<PersonaBootstrap>(&raw).ok())
             .unwrap_or_default();
         Self {
-            path,
+            store,
             data: RwLock::new(data),
         }
     }
 
     fn persist(&self, data: &PersonaBootstrap) -> Result<(), String> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let payload = serde_json::to_vec_pretty(data).map_err(|error| error.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, payload).map_err(|error| error.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|error| error.to_string())?;
+        self.store
+            .write(&payload)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 
@@ -513,6 +666,54 @@ mod tests {
         assert_eq!(finished.status, "ready");
         assert!(finished.applied);
         assert_eq!(finished.conversations.len(), 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn versions_and_style_samples_survive_store_reload() {
+        let path = std::env::temp_dir().join(format!(
+            "lawliet-persona-store-{}-{}.json",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let store = PersonaStore::from_store(JsonStore::file(&path));
+        store
+            .set_global(GlobalPersona {
+                name: "Lawliet".to_string(),
+                tone: "短句".to_string(),
+                ..GlobalPersona::default()
+            })
+            .unwrap();
+        store
+            .set_global(GlobalPersona {
+                name: "Lawliet".to_string(),
+                tone: "长句".to_string(),
+                ..GlobalPersona::default()
+            })
+            .unwrap();
+        let versions = store.versions();
+        assert_eq!(versions.len(), 2);
+        let restored = store.restore_version(&versions[0].version_id).unwrap();
+        assert_eq!(restored.tone, "短句");
+
+        store
+            .set_learning_choice(
+                "c1",
+                &["s1".to_string()],
+                LearningChoice::StyleSample,
+                vec![("s1".to_string(), "行，记着点。".to_string())],
+            )
+            .unwrap();
+        let samples = store.all_style_samples();
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].conversation_id, "c1");
+        assert_eq!(samples[0].text, "行，记着点。");
+        assert!(store.remove_style_sample("s1").unwrap());
+        assert_eq!(store.style_sample_count(), 0);
+
+        let reloaded = PersonaStore::from_store(JsonStore::file(&path));
+        assert_eq!(reloaded.style_sample_count(), 0);
+        assert!(!reloaded.versions().is_empty());
         let _ = std::fs::remove_file(path);
     }
 

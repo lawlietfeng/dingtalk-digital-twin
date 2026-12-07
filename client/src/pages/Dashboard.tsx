@@ -25,10 +25,10 @@ interface DashboardProps {
   onOpenTask: (taskId: string) => void;
 }
 
-function isToday(value: string): boolean {
-  const date = new Date(value);
-  const now = new Date();
-  return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+function taskPreview(task: Task): { last: string; draft: string } {
+  const last = typeof task.metadata?.last_message === 'string' ? task.metadata.last_message.trim() : '';
+  const draft = typeof task.metadata?.draft === 'string' ? task.metadata.draft.trim() : '';
+  return { last: last.slice(0, 80), draft: draft.slice(0, 80) };
 }
 
 function taskBadge(task: Task): string {
@@ -49,10 +49,9 @@ function StatusState({ ok, label }: { ok: boolean; label: string }) {
 
 export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
   const { tasks, status, memory, agents } = data;
-  const completedToday = tasks.filter((task) => task.state === 'completed' && isToday(task.updated_at)).length;
-  const pending = tasks.filter((task) => task.state === 'awaiting_owner' || task.state === 'awaiting_review');
-  const running = tasks.filter((task) => task.state === 'running' || task.state === 'queued').length;
-  const risky = tasks.filter((task) => task.risk_level === 'l2' || task.risk_level === 'l3' || task.risk_level === 'l4').length;
+  const pending = tasks.filter((task) => task.state === 'awaiting_owner');
+  const review = tasks.filter((task) => task.state === 'awaiting_review');
+  const needsYou = [...pending, ...review];
   const autoDone = tasks.filter((task) => task.state === 'completed' && task.risk_level === 'l1').length;
   const dwsOk = status?.dws.authenticated ?? false;
   const coreModelReady = Boolean(window.localStorage.getItem('lawliet-model-config'));
@@ -64,33 +63,33 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
         <div className="brief-lead">
           <div className="brief-icon"><Inbox size={21} strokeWidth={1.7} /></div>
           <div>
-            <div className="brief-kicker">待确认</div>
-            <h2>{pending.length ? `${pending.length} 项需要你处理` : '队列已清空'}</h2>
+            <div className="brief-kicker">今天</div>
+            <h2>{needsYou.length ? `${needsYou.length} 件事需要你处理` : '今天没有等你处理的事'}</h2>
           </div>
         </div>
         <div className="brief-metrics">
           <div className="brief-metric">
             <CheckCircle2 size={16} strokeWidth={1.7} />
-            <span><strong data-count={completedToday}>{completedToday}</strong> 今日完成</span>
+            <span><strong data-count={pending.length}>{pending.length}</strong> 待你决定</span>
           </div>
           <div className="brief-metric">
             <Clock3 size={16} strokeWidth={1.7} />
-            <span><strong data-count={running}>{running}</strong> 执行中</span>
+            <span><strong data-count={review.length}>{review.length}</strong> 待你验收</span>
           </div>
           <div className="brief-metric">
             <ShieldAlert size={16} strokeWidth={1.7} />
-            <span><strong data-count={risky}>{risky}</strong> 需注意</span>
+            <span><strong>{data.autoReply?.shared.enabled ? '开启' : '关闭'}</strong> 自动回复</span>
           </div>
         </div>
         <div className="brief-actions">
-          <button className="button primary" type="button" onClick={() => onNavigate('tasks')}>
+          <button className="button primary" type="button" onClick={() => onNavigate('inbox')}>
             <Inbox size={15} strokeWidth={1.8} />
-            打开队列
+            打开收件箱
             <ArrowRight size={14} strokeWidth={1.8} />
           </button>
-          <button className="button" type="button" onClick={() => onNavigate('agents')}>
+          <button className="button" type="button" onClick={() => onNavigate('automation')}>
             <Bot size={15} strokeWidth={1.8} />
-            智能体
+            自动化
           </button>
         </div>
       </section>
@@ -100,8 +99,8 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
           <div className="panel-header">
             <div className="panel-title">
               <Inbox size={16} strokeWidth={1.7} />
-              <h2>待确认</h2>
-              <span className="badge neutral">{pending.length}</span>
+              <h2>待你决定</h2>
+              <span className="badge neutral">{needsYou.length}</span>
             </div>
             <button className="text-link icon-text-link" type="button" onClick={() => onNavigate('tasks')}>
               全部
@@ -109,13 +108,15 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
             </button>
           </div>
           <div className="approval-list">
-            {pending.length === 0 ? (
+            {needsYou.length === 0 ? (
               <div className="empty-inline">
                 <CheckCircle2 size={18} strokeWidth={1.7} />
-                <span>暂无待确认任务</span>
+                <span>今天没有需要你处理的新事项</span>
               </div>
             ) : (
-              pending.slice(0, 6).map((task) => (
+              needsYou.slice(0, 6).map((task) => {
+                const preview = taskPreview(task);
+                return (
                 <button key={task.task_id} className="approval-item" type="button" onClick={() => onOpenTask(task.task_id)}>
                   <span className="approval-state-icon">
                     <CircleAlert size={16} strokeWidth={1.8} />
@@ -128,11 +129,14 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
                         : task.requester_id}{' '}
                       · {RISK_LABEL[task.risk_level]}
                     </span>
+                    {preview.last ? <span className="approval-preview">对方：{preview.last}</span> : null}
+                    {preview.draft ? <span className="approval-preview">建议：{preview.draft}</span> : null}
                   </span>
                   <span className={`badge ${taskBadge(task)}`}>{TASK_STATE_LABEL[task.state]}</span>
                   <ChevronRight className="row-chevron" size={15} strokeWidth={1.8} />
                 </button>
-              ))
+                );
+              })
             )}
           </div>
         </section>
@@ -141,7 +145,7 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
           <div className="panel-header">
             <div className="panel-title">
               <Zap size={16} strokeWidth={1.7} />
-              <h2>系统状态</h2>
+              <h2>运行状态</h2>
             </div>
             <StatusState ok={data.connected} label={data.connected ? '正常' : '离线'} />
           </div>
@@ -158,8 +162,13 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
             </div>
             <div className="status-row">
               <span className="status-icon"><Cpu size={16} strokeWidth={1.7} /></span>
-              <span className="status-label">核心模型</span>
+              <span className="status-label">回复引擎</span>
               <StatusState ok={coreModelReady} label={coreModelReady ? '已配置' : '待配置'} />
+            </div>
+            <div className="status-row">
+              <span className="status-icon"><Zap size={16} strokeWidth={1.7} /></span>
+              <span className="status-label">自动回复</span>
+              <StatusState ok={Boolean(data.autoReply?.shared.enabled)} label={data.autoReply?.shared.enabled ? '已开启' : '默认关闭'} />
             </div>
             <div className="status-row">
               <span className="status-icon"><Bot size={16} strokeWidth={1.7} /></span>
@@ -179,7 +188,7 @@ export function Dashboard({ data, onNavigate, onOpenTask }: DashboardProps) {
           </div>
           <button className="panel-footer-link" type="button" onClick={() => onNavigate('audit')}>
             <Settings2 size={14} strokeWidth={1.8} />
-            打开设置
+            自动化设置
             <ChevronRight size={14} strokeWidth={1.8} />
           </button>
         </section>

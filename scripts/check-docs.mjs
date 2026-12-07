@@ -82,6 +82,7 @@ const docs = [
   'docs/08-relationship-model.md',
   'docs/09-graph-visual-design.md',
   'docs/10-mac-handoff.md',
+  'docs/11-final-product-spec.md',
   'docs/HANDOFF.md',
   'docs/architecture/README.md',
   'docs/architecture/00-system-overview.md',
@@ -93,12 +94,17 @@ const docs = [
   'docs/contracts/06-risk-policy.md',
   'docs/contracts/07-theme-json.md',
   'docs/contracts/08-frontend-ui-constraints.md',
+  'docs/contracts/09-storage.md',
+  'docs/contracts/10-auto-reply.md',
+  'docs/contracts/11-task-and-tools.md',
   'docs/security/threat-model.md',
   'docs/security/agent-isolation-options.md',
   'docs/qa/q1-q10.md',
   'docs/qa/prompt-injection.md',
+  'docs/qa/v1-acceptance.md',
   'docs/ui-refresh-research.md',
   'docs/archive/2026-11-30-handoff-full.md',
+  'docs/archive/2026-12-01-storage-acceptance.md',
   'docs/archive/2026-11-27-relationship-graph-record.md',
 ];
 
@@ -156,8 +162,8 @@ for (const route of parseRoutes()) {
 }
 
 for (const [path, expected] of [
-  ['docs/README.md', ['110 项', '88 项', '51 项', '75.43%']],
-  ['docs/HANDOFF.md', ['110 项', '88 项', '51 项']],
+  ['docs/README.md', ['139 项', '117 项', '65 项']],
+  ['docs/HANDOFF.md', ['139 项', '117 项', '65 项']],
 ]) {
   const content = read(path);
   for (const value of expected) {

@@ -6,6 +6,7 @@ import { TASK_STATE_LABEL } from '../lib/types';
 import { TaskPlanPanel } from './TaskPlanPanel';
 import { CreateTaskModal } from './Tasks';
 import { Modal } from '../components/Modal';
+import { StateView } from '../components/ui/StateView';
 import { useToast } from '../hooks/toastContext';
 
 interface TaskCenterProps {
@@ -67,6 +68,7 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
   const [dangerOpen, setDangerOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const stored = Number(window.localStorage.getItem(TASK_SIDEBAR_KEY));
     return Number.isFinite(stored) && stored > 0 ? clampTaskSidebar(stored) : TASK_SIDEBAR_DEFAULT;
@@ -186,7 +188,12 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
           </div>
           <div className="formal-task-list">
             {filtered.length === 0 ? (
-              <div className="empty-state compact">暂无正式任务</div>
+              <StateView
+                kind="empty"
+                title={query.trim() ? '没有匹配的任务' : '暂无正式任务'}
+                description={query.trim() ? '换个关键词，或切换到全部。' : '需要执行的任务会出现在这里。'}
+                compact
+              />
             ) : filtered.map((task) => (
               <button
                 key={task.task_id}
@@ -219,11 +226,16 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
 
         <aside className="panel task-detail stagger-in">
           {!selected ? (
-            <div className="empty-state">选择左侧任务查看详情。</div>
+            <StateView
+              kind="empty"
+              title="选择一项任务"
+              description="从左侧队列选择任务，查看目标、计划、证据和审批动作。"
+            />
           ) : (
             <>
-              <div className="detail-scroll">
-                <div className="detail-head">
+              <div className="detail-head">
+                <div className="detail-person">
+                  <span className="inbox-detail-avatar" aria-hidden="true">{selected.title.slice(0, 1)}</span>
                   <div>
                     <div className="detail-kicker">
                       <span className={`detail-state state-${selected.state}`}>{TASK_STATE_LABEL[selected.state]}</span>
@@ -233,6 +245,16 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
                     <h2>{selected.title}</h2>
                   </div>
                 </div>
+                <div className="detail-head-actions">
+                  <span className={`badge ${selected.risk_level === 'l3' || selected.risk_level === 'l4' ? 'danger' : selected.risk_level === 'l2' ? 'warning' : 'neutral'}`}>
+                    {selected.risk_level.toUpperCase()}
+                  </span>
+                  <button className="button" type="button" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}>
+                    <ShieldCheck size={14} strokeWidth={1.8} /> 证据与权限
+                  </button>
+                </div>
+              </div>
+              <div className="detail-scroll">
                 <div className="detail-meta">
                   <div><div className="meta-label">来源</div><div className="meta-value">{sourceLabel(selected)}</div></div>
                   <div><div className="meta-label">类型</div><div className="meta-value">{selected.deliverable_type}</div></div>
@@ -310,6 +332,40 @@ export function TaskCenter({ api, tasks, selectedId, onSelect, onRefresh }: Task
                   ) : null}
                 </div>
               </div>
+
+              <div className={`task-drawer-backdrop${drawerOpen ? ' open' : ''}`} onClick={() => setDrawerOpen(false)} />
+              <aside className={`task-drawer${drawerOpen ? ' open' : ''}`} aria-label="任务证据与权限">
+                <div className="task-drawer-head">
+                  <div><div className="eyebrow">任务上下文</div><h2>证据与权限</h2></div>
+                  <button className="icon-btn" type="button" aria-label="关闭" onClick={() => setDrawerOpen(false)}>
+                    <X size={15} strokeWidth={1.8} />
+                  </button>
+                </div>
+                <div className="task-drawer-scroll">
+                  <section className="inbox-context-card">
+                    <div className="inbox-context-card-head"><h3>权限边界</h3><span className="badge success">最小权限</span></div>
+                    <div className="inbox-context-list">
+                      <div className="inbox-context-row"><span>允许</span><span>读取日程、发送消息</span></div>
+                      <div className="inbox-context-row"><span>禁止</span><span>修改日历、写入待办</span></div>
+                      <div className="inbox-context-row"><span>失败策略</span><span>停止并通知</span></div>
+                    </div>
+                  </section>
+                  <section className="inbox-context-card">
+                    <div className="inbox-context-card-head"><h3>证据来源</h3><span className="badge neutral">3 条</span></div>
+                    <div className="inbox-context-list">
+                      <div className="inbox-context-row"><span>消息</span><span>{sourceLabel(selected)}</span></div>
+                      <div className="inbox-context-row"><span>目标</span><span>{selected.objective || '未填写'}</span></div>
+                      <div className="inbox-context-row"><span>更新时间</span><span>{formatTime(selected.updated_at)}</span></div>
+                    </div>
+                  </section>
+                  <section className="inbox-context-card">
+                    <div className="inbox-context-card-head"><h3>审计</h3><span className="badge success">可追溯</span></div>
+                    <div className="inbox-audit-item"><span className="inbox-audit-dot" /><div><strong>读取任务</strong><span>{formatTime(selected.updated_at)} · 只读</span></div></div>
+                    <div className="inbox-audit-item"><span className="inbox-audit-dot" /><div><strong>生成计划</strong><span>未执行 · 等待确认</span></div></div>
+                    <div className="inbox-audit-item"><span className="inbox-audit-dot" /><div><strong>等待批准</strong><span>当前 · {selected.risk_level.toUpperCase()}</span></div></div>
+                  </section>
+                </div>
+              </aside>
             </>
           )}
         </aside>

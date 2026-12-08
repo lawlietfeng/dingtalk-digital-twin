@@ -107,6 +107,7 @@ const docs = [
   'docs/archive/2026-12-01-storage-acceptance.md',
   'docs/archive/2026-11-27-relationship-graph-record.md',
   'docs/archive/2026-12-08-product-ia-v2-record.md',
+  'docs/archive/2026-12-08-ui-v2-handoff.md',
 ];
 
 const currentDocs = docs.filter((path) => !path.includes('/archive/') && path !== 'docs/ui-refresh-research.md' && path !== 'docs/03-scope-and-decisions.md' && path !== 'docs/security/agent-isolation-options.md');
@@ -163,8 +164,8 @@ for (const route of parseRoutes()) {
 }
 
 for (const [path, expected] of [
-  ['docs/README.md', ['144 项', '122 项', '78 项']],
-  ['docs/HANDOFF.md', ['144 项', '122 项', '78 项']],
+  ['docs/README.md', ['144 项', '122 项', '80 项']],
+  ['docs/HANDOFF.md', ['144 项', '122 项', '80 项']],
 ]) {
   const content = read(path);
   for (const value of expected) {

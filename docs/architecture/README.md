@@ -52,7 +52,7 @@ Agent：Codex 0.171.0-alpha.13.2
 DWS：Windows v1.0.70；macOS 本机 npm v1.0.66
 存储：SQLCipher SQLite 主库 + AES-GCM 加密媒体 + Grafeo 内存图
 桌面端：Tauri sidecar 启动 twin-service
-测试：Rust 144 项；前端 Vitest 78 项
+测试：Rust 144 项；前端 Vitest 80 项
 ```
 
 ## 当前实现边界

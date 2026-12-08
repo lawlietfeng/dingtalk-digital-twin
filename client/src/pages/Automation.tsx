@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot, CheckCircle2, Database, MessageSquareReply, ScrollText, ShieldCheck, Trash2, UsersRound } from 'lucide-react';
+import { Bot, CheckCircle2, ChevronLeft, Database, MessageSquareReply, ScrollText, ShieldCheck, Trash2, UsersRound } from 'lucide-react';
 import type { Connection } from '../lib/types';
 import type { TwinApi } from '../lib/api';
 import type { TwinData } from '../hooks/useTwin';
@@ -35,6 +35,7 @@ function formatSeconds(value: number): string {
 export function Automation({ data, connection, api, onRefresh, onDisconnect }: AutomationProps) {
   const toast = useToast();
   const [tab, setTab] = useState<AutomationTab>('reply');
+  const [navCollapsed, setNavCollapsed] = useState(() => window.localStorage.getItem('lawliet-ui-nav-collapsed') === 'true');
   const [view, setView] = useState<AutoReplyPolicyView | null>(data.autoReply);
   const [attempts, setAttempts] = useState<AutoReplyAttempt[]>([]);
   const [busy, setBusy] = useState(false);
@@ -49,6 +50,10 @@ export function Automation({ data, connection, api, onRefresh, onDisconnect }: A
   const [targetAllDay, setTargetAllDay] = useState(true);
   const [targetStart, setTargetStart] = useState('00:00');
   const [targetEnd, setTargetEnd] = useState('23:59');
+
+  useEffect(() => {
+    window.localStorage.setItem('lawliet-ui-nav-collapsed', String(navCollapsed));
+  }, [navCollapsed]);
 
   useEffect(() => {
     if (data.autoReply) {
@@ -233,28 +238,39 @@ export function Automation({ data, connection, api, onRefresh, onDisconnect }: A
   const simulationCount = view?.shared.calibration.simulation_tests_passed ?? 0;
 
   return (
-    <div className="automation-page stagger-in">
-      <div className="page-toolbar">
-        <div className="tabs" role="tablist" aria-label="设置">
-          {TABS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.key}
-                className={`tab${tab === item.key ? ' active' : ''}`}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.key}
-                onClick={() => setTab(item.key)}
-              >
-                <Icon size={13} strokeWidth={1.8} />
-                {item.label}
-              </button>
-            );
-          })}
+    <div className={`settings-v2-layout${navCollapsed ? ' collapsed' : ''}`}>
+      <aside className="subnav settings-subnav" aria-label="设置导航">
+        <div className="subnav-head">
+          <div className="subnav-title">设置</div>
+          <button
+            className="nav-collapse"
+            type="button"
+            aria-expanded={!navCollapsed}
+            aria-label={navCollapsed ? '展开设置菜单' : '收起设置菜单'}
+            title={navCollapsed ? '展开设置菜单' : '收起设置菜单'}
+            onClick={() => setNavCollapsed((value) => !value)}
+          >
+            <ChevronLeft className="icon" />
+          </button>
         </div>
-      </div>
+        {TABS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.key}
+              className={`subnav-item${tab === item.key ? ' active' : ''}`}
+              type="button"
+              title={item.label}
+              onClick={() => setTab(item.key)}
+            >
+              <Icon className="icon" />
+              <span className="nav-label">{item.label}</span>
+            </button>
+          );
+        })}
+      </aside>
 
+      <section className="settings-v2-content">
       {tab === 'reply' ? (
         <div className="settings-panel">
           <section className="panel">
@@ -543,6 +559,7 @@ export function Automation({ data, connection, api, onRefresh, onDisconnect }: A
           onDisconnect={onDisconnect}
         />
       ) : null}
+      </section>
     </div>
   );
 }

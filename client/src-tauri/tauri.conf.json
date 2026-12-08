@@ -16,8 +16,8 @@
         "title": "Lawliet · 钉钉数字分身",
         "width": 1440,
         "height": 900,
-        "minWidth": 960,
-        "minHeight": 640,
+        "minWidth": 1440,
+        "minHeight": 800,
         "resizable": true,
         "fullscreen": false,
         "center": true

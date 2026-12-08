@@ -1,6 +1,6 @@
 import { useConfirm } from '../hooks/useConfirm';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { ChevronDown, Focus, Maximize2, MessageCircle, PanelRightOpen, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronLeft, Focus, Maximize2, MessageCircle, MoreHorizontal, Network, PanelRightOpen, RefreshCw, Search, Settings2, Sparkles } from 'lucide-react';
 import type { TwinData } from '../hooks/useTwin';
 import type { TwinApi } from '../lib/api';
 import type {
@@ -145,6 +145,8 @@ export function Memory({ data, api, theme, onRefresh, onOpenSettings }: MemoryPr
   const [groupsOpen, setGroupsOpen] = useState(true);
   const [openRailSection, setOpenRailSection] = useState<'relationships' | 'candidates' | 'conflicts' | 'recent' | null>('relationships');
   const [view, setView] = useState<'overview' | 'graph' | 'persona'>('overview');
+  const [navCollapsed, setNavCollapsed] = useState(() => window.localStorage.getItem('lawliet-ui-nav-collapsed') === 'true');
+  const [moreOpen, setMoreOpen] = useState(false);
   const [graphView, setGraphView] = useState<'owner' | 'all' | 'selected'>('owner');
   const [candidates, setCandidates] = useState<MemoryCandidate[]>([]);
   const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
@@ -214,6 +216,10 @@ export function Memory({ data, api, theme, onRefresh, onOpenSettings }: MemoryPr
       setLoading(false);
     }
   }, [api, toast]);
+
+  useEffect(() => {
+    window.localStorage.setItem('lawliet-ui-nav-collapsed', String(navCollapsed));
+  }, [navCollapsed]);
 
   useEffect(() => {
     void loadGraph();
@@ -531,13 +537,44 @@ export function Memory({ data, api, theme, onRefresh, onOpenSettings }: MemoryPr
   return (
     <>
       {view === 'overview' ? (
-        <TwinOverview
-          api={api}
-          nodes={nodes}
-          onOpenAdvanced={() => setView('persona')}
-          onOpenGraph={() => setView('graph')}
-          onOpenSettings={onOpenSettings}
-        />
+        <div className={`twin-v2-layout${navCollapsed ? ' collapsed' : ''}`}>
+          <aside className="subnav" aria-label="分身导航">
+            <div className="subnav-head">
+              <div className="subnav-title">分身</div>
+              <button
+                className="nav-collapse"
+                type="button"
+                aria-expanded={!navCollapsed}
+                aria-label={navCollapsed ? '展开分身菜单' : '收起分身菜单'}
+                title={navCollapsed ? '展开分身菜单' : '收起分身菜单'}
+                onClick={() => setNavCollapsed((value) => !value)}
+              >
+                <ChevronLeft className="icon" />
+              </button>
+            </div>
+            <button className="subnav-item active" type="button" title="习惯与记录" onClick={() => setView('overview')}>
+              <BookOpen className="icon" /><span className="nav-label">习惯与记录</span>
+            </button>
+            <button className="subnav-item" type="button" title="表达校准" onClick={() => setView('persona')}>
+              <Sparkles className="icon" /><span className="nav-label">表达校准</span>
+            </button>
+            <button className="subnav-item" type="button" title="关系图" onClick={() => setView('graph')}>
+              <Network className="icon" /><span className="nav-label">关系图</span>
+            </button>
+            <button className="subnav-item" type="button" title="运行设置" onClick={onOpenSettings}>
+              <Settings2 className="icon" /><span className="nav-label">运行设置</span>
+            </button>
+          </aside>
+          <div className="twin-v2-main">
+            <TwinOverview
+              api={api}
+              nodes={nodes}
+              onOpenAdvanced={() => setView('persona')}
+              onOpenGraph={() => setView('graph')}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
+        </div>
       ) : view === 'persona' ? (
         <div className="persona-view">
           <PersonaPanel
@@ -735,29 +772,8 @@ export function Memory({ data, api, theme, onRefresh, onOpenSettings }: MemoryPr
               <Sparkles size={13} strokeWidth={1.8} />
               分身总览
             </button>
-            <button className="button small" type="button" onClick={() => void deepSearch()}>
-              <Search size={13} strokeWidth={1.8} />
-              深度查询
-            </button>
-            <button className="button small" type="button" onClick={() => void learnFromChat()} disabled={learning}>
-              <MessageCircle size={13} strokeWidth={1.8} />
-              {learning ? '学习中…' : '从聊天学习'}
-            </button>
-            <select className="field-select ask-select" value={askId} onChange={(event) => setAskId(event.target.value)}>
-              <option value="Q1">Q1 我是谁</option>
-              <option value="Q2">Q2 我负责什么</option>
-              <option value="Q3">Q3 谁负责</option>
-              <option value="Q4">Q4 找谁</option>
-              <option value="Q5">Q5 工作伙伴</option>
-              <option value="Q6">Q6 怎么说话</option>
-              <option value="Q7">Q7 背景</option>
-              <option value="Q8">Q8 承诺</option>
-              <option value="Q9">Q9 最近变化</option>
-              <option value="Q10">Q10 可信度</option>
-            </select>
-            <button className="button small" type="button" onClick={() => void askCoreMemory()} disabled={askBusy}>
-              <Sparkles size={13} strokeWidth={1.8} />
-              {askBusy ? '查询中…' : '核心查询'}
+            <button className="icon-btn" type="button" title="刷新关系图" aria-label="刷新关系图" onClick={() => void loadGraph()}>
+              <RefreshCw className="icon" size={15} strokeWidth={1.7} />
             </button>
             <button
               className="icon-btn"
@@ -788,6 +804,45 @@ export function Memory({ data, api, theme, onRefresh, onOpenSettings }: MemoryPr
             >
               <Maximize2 className="icon" size={15} strokeWidth={1.7} />
             </button>
+            <div className="memory-more">
+              <button
+                className="icon-btn"
+                type="button"
+                title="更多关系图操作"
+                aria-label="更多关系图操作"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((open) => !open)}
+              >
+                <MoreHorizontal className="icon" size={15} strokeWidth={1.7} />
+              </button>
+              {moreOpen ? (
+                <div className="memory-more-menu" role="menu">
+                  <button type="button" role="menuitem" onClick={() => { setMoreOpen(false); void deepSearch(); }}>
+                    <Search className="icon" size={13} strokeWidth={1.8} /> 深度查询
+                  </button>
+                  <button type="button" role="menuitem" disabled={learning} onClick={() => { setMoreOpen(false); void learnFromChat(); }}>
+                    <MessageCircle className="icon" size={13} strokeWidth={1.8} /> {learning ? '学习中…' : '从聊天学习'}
+                  </button>
+                  <div className="memory-more-separator" />
+                  <div className="memory-more-label">记忆检查</div>
+                  <select className="field-select ask-select" value={askId} onChange={(event) => setAskId(event.target.value)}>
+                    <option value="Q1">Q1 我是谁</option>
+                    <option value="Q2">Q2 我负责什么</option>
+                    <option value="Q3">Q3 谁负责</option>
+                    <option value="Q4">Q4 找谁</option>
+                    <option value="Q5">Q5 工作伙伴</option>
+                    <option value="Q6">Q6 怎么说话</option>
+                    <option value="Q7">Q7 背景</option>
+                    <option value="Q8">Q8 承诺</option>
+                    <option value="Q9">Q9 最近变化</option>
+                    <option value="Q10">Q10 可信度</option>
+                  </select>
+                  <button className="button small" type="button" disabled={askBusy} onClick={() => { setMoreOpen(false); void askCoreMemory(); }}>
+                    <Sparkles className="icon" size={13} strokeWidth={1.8} /> {askBusy ? '查询中…' : '核心查询'}
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </div>
         </header>
 

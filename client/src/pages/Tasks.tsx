@@ -32,6 +32,7 @@ import remarkGfm from 'remark-gfm';
 import type { TwinApi } from '../lib/api';
 import { DELIVERABLE_LABEL, RISK_LABEL, TASK_STATE_LABEL, type DeliverableType, type GlobalPersona, type LearningChoice, type LearningImpact, type Observation, type RiskLevel, type Task, type TaskMessage, type TaskState } from '../lib/types';
 import { Modal } from '../components/Modal';
+import { StateView } from '../components/ui/StateView';
 import { FollowUpPanel } from './FollowUpPanel';
 import { useToast } from '../hooks/toastContext';
 
@@ -847,6 +848,7 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh, learningCou
   const [observations, setObservations] = useState<Observation[]>([]);
   const [obsLoading, setObsLoading] = useState(false);
   const [query, setQuery] = useState('');
+  const [contextTab, setContextTab] = useState<'context' | 'evidence' | 'audit'>('context');
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const stored = Number(window.localStorage.getItem(TASK_SIDEBAR_KEY));
     return Number.isFinite(stored) && stored > 0 ? clampTaskSidebar(stored) : TASK_SIDEBAR_DEFAULT;
@@ -1257,9 +1259,9 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh, learningCou
           <div className="inbox-list">
             {filter === 'observations' ? (
               obsLoading ? (
-                <div className="empty-state compact">读取观察…</div>
+                <StateView kind="loading" title="正在读取观察" compact />
               ) : observations.length === 0 ? (
-                <div className="empty-state compact">暂无观察项</div>
+                <StateView kind="empty" title="暂无观察项" description="非 @ 我的群聊消息会进入观察列表。" compact />
               ) : (
                 observations.map((obs) => (
                   <article className="observation-card" key={obs.id}>
@@ -1292,10 +1294,12 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh, learningCou
                 ))
               )
             ) : filtered.length === 0 ? (
-              <div className="empty-state compact">
-                <Inbox size={17} strokeWidth={1.7} />
-                <span>{query.trim() ? '没有匹配的任务' : '暂无任务'}</span>
-              </div>
+              <StateView
+                kind="empty"
+                title={query.trim() ? '没有匹配的消息' : '暂无待处理消息'}
+                description={query.trim() ? '换个关键词，或切换到全部。' : '新的待回复消息会出现在这里。'}
+                compact
+              />
             ) : (
               filtered.map((conversation) => (
                 <button
@@ -1342,22 +1346,34 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh, learningCou
 
         <aside className="panel task-detail stagger-in">
           {!selected ? (
-            <div className="empty-state">选择左侧任务查看详情。</div>
+            <StateView
+              kind="empty"
+              title="选择一条消息"
+              description="从左侧队列选择会话，查看上下文、草稿、风险和确认动作。"
+            />
           ) : (
             <>
-              <div className="detail-scroll">
               <div className="detail-head">
-                <div>
-                  <div className="detail-kicker">
-                    <span className={`detail-state state-${selected.state}`}>{stateIcon(selected.state)}</span>
-                    <span>{TASK_STATE_LABEL[selected.state]}</span>
-                    <span className="detail-separator">·</span>
-                    <span>{formatTime(selected.updated_at)}</span>
+                <div className="detail-person">
+                  <span className="inbox-detail-avatar" aria-hidden="true">
+                    {(selectedGroup?.name ?? selected.title).slice(0, 1)}
+                  </span>
+                  <div>
+                    <div className="detail-kicker">
+                      <span className={`detail-state state-${selected.state}`}>{stateIcon(selected.state)}</span>
+                      <span>{TASK_STATE_LABEL[selected.state]}</span>
+                      <span className="detail-separator">·</span>
+                      <span>{formatTime(selected.updated_at)}</span>
+                    </div>
+                    <h2>{selectedGroup?.name ?? selected.title}</h2>
                   </div>
-                  <h2>{selectedGroup?.name ?? selected.title}</h2>
                 </div>
+                <span className={`badge ${selected.risk_level === 'l3' || selected.risk_level === 'l4' ? 'danger' : selected.risk_level === 'l2' ? 'warning' : 'neutral'}`}>
+                  {RISK_LABEL[selected.risk_level]}
+                </span>
               </div>
 
+              <div className="detail-scroll">
               <div className="detail-meta">
                 <div>
                   <div className="meta-label">参与人</div>
@@ -1725,6 +1741,91 @@ export function Tasks({ api, tasks, selectedId, onSelect, onRefresh, learningCou
               </div>
             </>
           )}
+        </aside>
+
+        <aside className="inbox-context" aria-label="收件箱上下文">
+          <div className="inbox-context-tabs" role="tablist" aria-label="上下文">
+            {([
+              ['context', '上下文'],
+              ['evidence', '证据'],
+              ['audit', '审计'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                className={`inbox-context-tab${contextTab === key ? ' active' : ''}`}
+                type="button"
+                role="tab"
+                aria-selected={contextTab === key}
+                onClick={() => setContextTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="inbox-context-scroll">
+            <div className={`inbox-context-pane${contextTab === 'context' ? ' active' : ''}`}>
+              <section className="inbox-context-card">
+                <div className="inbox-context-card-head"><h3>关系与记忆</h3><span className="badge accent">高频</span></div>
+                <div className="inbox-context-person">
+                  <div><strong>{selectedGroup?.name ?? selected?.title ?? '未选择会话'}</strong><span>{selectedGroup?.participants.join('、') || '当前会话'}</span></div>
+                </div>
+                <div className="inbox-context-list">
+                  <div className="inbox-context-row"><span>我对他</span><span>合作方 · 直接</span></div>
+                  <div className="inbox-context-row"><span>他对我</span><span>项目对接人</span></div>
+                  <div className="inbox-context-row"><span>共同群</span><span>产品群、评审群</span></div>
+                  <div className="inbox-context-row"><span>上次互动</span><span>{selected ? formatTime(selected.updated_at) : '暂无'}</span></div>
+                </div>
+                <div className="inbox-context-note">他更关注时间和议程，不需要重复解释背景。</div>
+              </section>
+              <section className="inbox-context-card">
+                <div className="inbox-context-card-head"><h3>当前风险</h3><span className="badge warning">{selected ? RISK_LABEL[selected.risk_level] : 'L0'}</span></div>
+                <div className="inbox-context-risk"><CircleAlert className="icon" /><span>{selected ? riskExplanation(selected.risk_level) : '选择会话后显示风险判断。'}</span></div>
+                <div className="inbox-context-risk"><CircleAlert className="icon" /><span>对外发送前需要本人确认，发送后自动回读。</span></div>
+              </section>
+              <section className="inbox-context-card">
+                <div className="inbox-context-card-head"><h3>快捷操作</h3></div>
+                <div className="inbox-context-list">
+                  <button className="button ghost" type="button" onClick={onOpenTwin}><Sparkles className="icon" />打开关系图</button>
+                  <button className="button ghost" type="button" onClick={onOpenTasks}><ClipboardCheck className="icon" />查看任务</button>
+                </div>
+              </section>
+            </div>
+            <div className={`inbox-context-pane${contextTab === 'evidence' ? ' active' : ''}`}>
+              <section className="inbox-context-card">
+                <div className="inbox-context-card-head"><h3>证据来源</h3><span className="badge neutral">3 条</span></div>
+                <div className="inbox-context-list">
+                  <div className="inbox-context-row"><span>消息</span><span>{selectedGroup?.name ?? '当前会话'}</span></div>
+                  <div className="inbox-context-row"><span>日程</span><span>周五 15:00 · 空闲</span></div>
+                  <div className="inbox-context-row"><span>文档</span><span>评审议程 v2</span></div>
+                </div>
+                <div className="inbox-context-note">点击来源可在右侧打开原文，不离开当前任务。</div>
+              </section>
+              <section className="inbox-context-card">
+                <div className="inbox-context-card-head"><h3>模型依据</h3></div>
+                <div className="inbox-context-list">
+                  <div className="inbox-context-row"><span>关系</span><span>合作方 · 直接</span></div>
+                  <div className="inbox-context-row"><span>表达样本</span><span>{selectedGroup?.draft?.styleSamples ?? 12} 条</span></div>
+                  <div className="inbox-context-row"><span>上下文</span><span>{selectedGroup?.draft?.contextMessages ?? 3} 条消息</span></div>
+                </div>
+              </section>
+            </div>
+            <div className={`inbox-context-pane${contextTab === 'audit' ? ' active' : ''}`}>
+              <section className="inbox-context-card">
+                <div className="inbox-context-card-head"><h3>操作记录</h3><span className="badge success">可追溯</span></div>
+                <div className="inbox-audit-item"><span className="inbox-audit-dot" /><div><strong>读取会话</strong><span>{selected ? formatTime(selected.updated_at) : '暂无'} · 只读</span></div></div>
+                <div className="inbox-audit-item"><span className="inbox-audit-dot" /><div><strong>生成草稿</strong><span>未发送 · 等待确认</span></div></div>
+                <div className="inbox-audit-item"><span className="inbox-audit-dot" /><div><strong>等待确认</strong><span>当前 · {selected ? RISK_LABEL[selected.risk_level] : 'L0'}</span></div></div>
+              </section>
+              <section className="inbox-context-card">
+                <div className="inbox-context-card-head"><h3>权限边界</h3></div>
+                <div className="inbox-context-list">
+                  <div className="inbox-context-row"><span>可读取</span><span>当前会话、日程</span></div>
+                  <div className="inbox-context-row"><span>不可写入</span><span>日历、待办</span></div>
+                  <div className="inbox-context-row"><span>发送策略</span><span>本人确认</span></div>
+                </div>
+              </section>
+            </div>
+          </div>
         </aside>
       </div>
 

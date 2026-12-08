@@ -19,14 +19,15 @@
 | 项目 | 当前值 |
 |---|---|
 | 版本 | `v0.1.1` 开发者预览版 |
-| 分支 | `codex/product-ia-v2` |
+| 分支 | `codex/ui-v2` |
 | 平台 | Windows 桌面预览、macOS 11.0+ 桌面预览 |
 | 架构 | Windows x64；macOS arm64 / x86_64 |
 | 长期存储 | SQLCipher + AES-GCM 媒体 + 当前账号搜索 + 加密导出/增量导入；2026-12-01 已验收 |
 | Rust 测试 | 144 项通过，其中 `twin-service` 122 项 |
-| 前端测试 | Vitest 78 项通过 |
+| 前端测试 | Vitest 80 项通过 |
 | 前端覆盖率 | 以最新 `npm run test:coverage` 输出为准 |
-| UI 可读性 | 所有可见文字最小 12px；正文 15px；系统 sans 字体基线 |
+| UI 可读性 | 正文 13px；元信息 10–12px；关键文字不低于 11px；系统 sans 字体基线 |
+| UI v2 迁移 | AppShell、收件箱、任务、分身、设置外壳已迁移；关系图工具栏单行；智能体/工具/审计详情待迁移 |
 | Windows 自动验证 | `scripts/verify-v02.ps1`，48 个断言 |
 | Codex | `0.171.0-alpha.13.2` |
 | Windows DWS | `v1.0.70` |
@@ -78,6 +79,8 @@
 - [自动回复](contracts/10-auto-reply.md)
 - [任务与工具 v2](contracts/11-task-and-tools.md)
 - [我的表达：多轮模拟与矫正闭环 v1](contracts/12-persona-simulation.md)
+- [UI 状态矩阵 v2](contracts/13-ui-state-matrix.md)
+- [UI 组件、状态与动效选型 v2](contracts/14-ui-library-stack.md)
 
 ### 产品与设计
 
@@ -103,6 +106,7 @@
 - [2026-12-01 长期存储验收归档](archive/2026-12-01-storage-acceptance.md)
 - [2026-11-27 关系模型与图谱记录](archive/2026-11-27-relationship-graph-record.md)
 - [2026-12-08 产品信息架构 v2 调整记录](archive/2026-12-08-product-ia-v2-record.md)
+- [2026-12-08 UI v2 交接记录](archive/2026-12-08-ui-v2-handoff.md)
 
 ## 5. 维护规则
 

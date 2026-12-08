@@ -150,13 +150,15 @@ export function AppShell({
             </div>
             <div className="workspace-actions">
               <button
-                className="icon-btn command-icon-btn"
+                className="search-trigger-v2"
                 type="button"
                 aria-label="搜索或跳转"
                 title={`搜索或跳转 (${commandShortcut})`}
                 onClick={() => setCommandOpen(true)}
               >
-                <Search size={15} strokeWidth={1.8} />
+                <Search size={14} strokeWidth={1.8} />
+                <span>搜索或跳转</span>
+                <kbd>{commandShortcut}</kbd>
               </button>
               <button
                 className={`badge ${autoReplyEnabled ? 'sage' : 'neutral'}`}

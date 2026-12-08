@@ -14,6 +14,7 @@ import type {
   Observation,
   NoiseRule,
   PersonaBootstrap,
+  PersonaBootstrapConfig,
   PersonaBundle,
   PersonaVersionSummary,
   StyleSample,
@@ -159,9 +160,10 @@ export class TwinApi {
     return this.request<PersonaBootstrap>('/api/v1/persona/bootstrap');
   }
 
-  startPersonaBootstrap(): Promise<{ status: string }> {
+  startPersonaBootstrap(config: PersonaBootstrapConfig): Promise<{ status: string }> {
     return this.request<{ status: string }>('/api/v1/persona/bootstrap', {
       method: 'POST',
+      body: JSON.stringify(config),
     });
   }
 

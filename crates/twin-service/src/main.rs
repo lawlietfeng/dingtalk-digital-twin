@@ -68,7 +68,8 @@ use noise_rules::{NoiseRule, NoiseRuleStore};
 use observations::{Observation, ObservationStore};
 use persona::{
     ConversationProfile, GlobalPersona, LearningChoice, LearningSources, PersonaBootstrap,
-    PersonaBootstrapStore, PersonaStore, PersonaVersionSummary, StyleSample, chat_message_id,
+    PersonaBootstrapConfig, PersonaBootstrapStore, PersonaStore, PersonaVersionSummary,
+    StyleSample, chat_message_id,
 };
 use persona_jobs::{ConversationProfileJob, ConversationProfileJobStore, ProfileChunkObservation};
 use relationship::{BehaviorSignals, GroupMember, GroupMembership, RelationshipState};
@@ -10507,8 +10508,6 @@ async fn run_simulation_regression(
     }))
 }
 
-const PERSONA_BOOTSTRAP_MAX_CONVERSATIONS: usize = 20;
-const PERSONA_BOOTSTRAP_MESSAGES: u32 = 30;
 const PERSONA_BOOTSTRAP_BATCH: usize = 5;
 const PERSONA_BOOTSTRAP_WAIT_MINUTES: u64 = 30;
 const PROFILE_JOB_PAGE_SIZE: u32 = 200;
@@ -10693,6 +10692,7 @@ async fn wait_for_persona_prerequisites(state: &AppState) -> Result<String, Stri
 async fn load_persona_samples(
     state: &AppState,
     owner: &noise::MessageOwner,
+    config: &PersonaBootstrapConfig,
 ) -> Result<(Vec<PersonaChatSample>, Vec<String>, LearningSources, u32), String> {
     let conversations = state
         .dws
@@ -10723,7 +10723,7 @@ async fn load_persona_samples(
     });
     let selected: Vec<&Value> = chats
         .iter()
-        .take(PERSONA_BOOTSTRAP_MAX_CONVERSATIONS)
+        .take(config.conversation_limit.max(1) as usize)
         .collect();
     let total = selected.len() as u32;
     if total == 0 {
@@ -10786,7 +10786,7 @@ async fn load_persona_samples(
 
         let history = match state
             .dws
-            .list_messages(&conversation_id, PERSONA_BOOTSTRAP_MESSAGES)
+            .list_messages(&conversation_id, config.message_limit.max(1))
             .await
         {
             Ok(value) => value,
@@ -10869,11 +10869,18 @@ async fn generate_global_persona(
     samples: &[PersonaChatSample],
     my_messages: &[String],
     style_sources: LearningSources,
+    personal_preferences: &str,
 ) -> Result<GlobalPersona, String> {
     let style_corpus = my_messages.join("\n");
+    let preferences = personal_preferences.trim();
+    let preference_section = if preferences.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n用户明确偏好（最高优先级，必须遵守，不要改写）：\n{preferences}")
+    };
     let system = "你是组织沟通风格分析师。根据本人历史发言，提炼稳定、可执行的个人表达风格。只输出一个 JSON 对象，不要 Markdown 代码块，不要解释。";
     let user = format!(
-        "本人姓名：{my_name}\n\n以下是本人最近的发言样本（每行一条）：\n{style_corpus}\n\n请输出：\n{{\"tone\":\"语气基线 1-3 句\",\"principles\":\"沟通原则 1-3 句\",\"boundaries\":\"不应替本人承诺或决定的事项 1-3 句\",\"signature\":\"常用表达或口头习惯，没有就留空\",\"style_rules\":[\"可执行的表达规则，例如通常 1-2 句、少用表情\"],\"avoid_phrases\":[\"本人不会使用的表达\"]}}\n\n要求：具体、克制，不臆造身份、职位和私人信息。"
+        "本人姓名：{my_name}\n\n以下是本人最近的发言样本（每行一条，可能为空）：\n{style_corpus}{preference_section}\n\n请输出：\n{{\"tone\":\"语气基线 1-3 句\",\"principles\":\"沟通原则 1-3 句\",\"boundaries\":\"不应替本人承诺或决定的事项 1-3 句\",\"signature\":\"常用表达或口头习惯，没有就留空\",\"style_rules\":[\"可执行的表达规则，例如通常 1-2 句、少用表情\"],\"avoid_phrases\":[\"本人不会使用的表达\"]}}\n\n要求：具体、克制，不臆造身份、职位和私人信息。用户明确偏好优先于历史样本。"
     );
     state
         .persona_bootstrap
@@ -10921,6 +10928,7 @@ async fn generate_global_persona(
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .collect(),
+        personal_preferences: preferences.to_string(),
         updated_at: Some(Utc::now()),
         learning_sources: Some(style_sources),
         manually_saved: false,
@@ -11022,20 +11030,31 @@ async fn run_persona_bootstrap_job(
     let name = wait_for_persona_prerequisites(state).await?;
     let mut owner = load_message_owner(&state.dws).await;
     owner.name = name;
+    let config = state.persona_bootstrap.snapshot().config();
     let (samples, my_messages, style_sources, message_count) =
-        load_persona_samples(state, &owner).await?;
-    if my_messages.is_empty() {
+        load_persona_samples(state, &owner, &config).await?;
+    if my_messages.is_empty() && config.personal_preferences.trim().is_empty() {
         return Err("没有读到可核实的本人语气样本，请确认钉钉授权及聊天记录".to_string());
     }
-    let global =
-        generate_global_persona(state, &owner.name, &samples, &my_messages, style_sources).await?;
+    let global = generate_global_persona(
+        state,
+        &owner.name,
+        &samples,
+        &my_messages,
+        style_sources,
+        &config.personal_preferences,
+    )
+    .await?;
     let profiles = generate_conversation_profiles(state, &samples, message_count).await;
     Ok((global, profiles, message_count))
 }
 
-fn spawn_persona_bootstrap(state: AppState) {
+fn spawn_persona_bootstrap(state: AppState, config: PersonaBootstrapConfig) {
     tokio::spawn(async move {
-        match state.persona_bootstrap.try_begin("准备读取聊天记录") {
+        match state
+            .persona_bootstrap
+            .try_begin("准备读取聊天记录", config)
+        {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => {
@@ -11117,6 +11136,7 @@ async fn get_persona_bootstrap(
 async fn start_persona_bootstrap(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Json(config): Json<PersonaBootstrapConfig>,
 ) -> ApiResult<serde_json::Value> {
     if !authorized(&headers, &state.token) {
         return Err(ApiError::new(
@@ -11134,7 +11154,15 @@ async fn start_persona_bootstrap(
             false,
         ));
     }
-    spawn_persona_bootstrap(state);
+    if config.conversation_limit == 0 || config.message_limit == 0 {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "PERSONA_BOOTSTRAP_INVALID_RANGE",
+            "会话数量和每个会话的消息数量必须大于 0",
+            false,
+        ));
+    }
+    spawn_persona_bootstrap(state, config);
     Ok(Json(ApiResponse {
         ok: true,
         data: json!({ "status": "started" }),
@@ -16550,8 +16578,9 @@ async fn main() -> anyhow::Result<()> {
     migrate_follow_up_tasks(&state);
     resume_waiting_auto_replies(state.clone());
     let _ = state.persona_jobs.mark_interrupted();
-    if state.persona.global().is_empty() && state.persona_bootstrap.snapshot().status != "ready" {
-        spawn_persona_bootstrap(state.clone());
+    let saved_bootstrap = state.persona_bootstrap.snapshot();
+    if state.persona.global().is_empty() && saved_bootstrap.status != "ready" {
+        spawn_persona_bootstrap(state.clone(), saved_bootstrap.config());
     }
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     tracing::info!(bind = %args.bind, "twin-service started");

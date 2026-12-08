@@ -326,6 +326,9 @@ data        -> 客户端 payload
 
 ### 我的表达校准
 
+- `POST /api/v1/persona/bootstrap`：启动全局人设初始化。请求体包含 `conversation_limit`、`message_limit` 和 `personal_preferences`；默认值分别为 20、30、空字符串，两个数量字段必须为正整数，不自动截断。
+- `GET /api/v1/persona/bootstrap`：读取初始化状态、实际读取数量、配置和个人偏好。
+- `POST /api/v1/persona/bootstrap/apply`：应用已生成的全局人设草案；个人偏好作为最高优先级明确规则保留。
 - `GET, PUT /api/v1/persona/conversation`：会话画像保存并返回 `conversation_name`；旧数据缺少名称时前端显示“未命名联系人”，不展示原始会话 ID。
 - `POST /api/v1/persona/calibration/draft`：根据测试场景生成一条不发送的中文草稿。
 - `POST /api/v1/persona/calibration/samples`：把用户确认的中文回复保存为高质量表达样本。

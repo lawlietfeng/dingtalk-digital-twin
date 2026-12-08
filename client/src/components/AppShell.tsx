@@ -103,7 +103,7 @@ export function AppShell({
 
   return (
     <>
-      <div className="app">
+      <div className={`app app-page-${page}`}>
         <aside className="activity-rail" aria-label="主功能">
           <div className="rail-brand" title="Lawliet">
             <div className="brand-mark" aria-hidden="true">L</div>

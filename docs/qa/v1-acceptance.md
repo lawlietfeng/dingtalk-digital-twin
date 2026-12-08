@@ -10,7 +10,7 @@
 |---|---|
 | Rust 格式 | 通过 |
 | Rust clippy | 通过，零警告 |
-| Rust workspace 测试 | 135 项通过，其中 twin-service 113 项 |
+| Rust workspace 测试 | 144 项通过，其中 twin-service 122 项 |
 | 前端测试 | 61 项通过 |
 | 前端构建 | 通过 |
 | 前端 lint | 退出成功；保留既有 React effect 警告 |

@@ -49,6 +49,25 @@ describe('TwinApi', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ title: '标题', objective: '目标' });
   });
 
+  it('初始化人设时发送会话范围和个人偏好', async () => {
+    fetchMock.mockResolvedValue(envelope({ status: 'started' }));
+    const api = new TwinApi('http://127.0.0.1:38080', 'token');
+
+    await api.startPersonaBootstrap({
+      conversation_limit: 37,
+      message_limit: 64,
+      personal_preferences: '先给结论',
+    });
+
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      conversation_limit: 37,
+      message_limit: 64,
+      personal_preferences: '先给结论',
+    });
+  });
+
   it('把服务端错误转换为 ApiError', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({
       ok: false,

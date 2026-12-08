@@ -23,6 +23,7 @@ const api = {
       signature: '',
       style_rules: ['少用“收到”'],
       avoid_phrases: ['好的呢'],
+      personal_preferences: '先给结论，少用表情。',
       updated_at: '2026-12-07T02:08:00Z',
     },
     conversations: [
@@ -82,6 +83,7 @@ describe('TwinOverview', () => {
 
     expect(await screen.findByText(/条语气样本/)).toBeInTheDocument();
     expect(screen.getByText('少用“收到”')).toBeInTheDocument();
+    expect(screen.getByText('先给结论，少用表情。')).toBeInTheDocument();
     expect(screen.getByText('行，我看下。')).toBeInTheDocument();
     expect(screen.getByText('草稿模式')).toBeInTheDocument();
     expect(screen.getByText('1 个对象')).toBeInTheDocument();

@@ -96,12 +96,16 @@ export function TwinOverview({
         detail: '全局禁止表达',
       });
     }
+    if (global?.personal_preferences?.trim()) {
+      rules.push({ title: global.personal_preferences.trim(), detail: '个人偏好 · 最高优先级' });
+    }
     if (global?.tone?.trim()) rules.push({ title: global.tone.trim(), detail: '默认语气' });
     if (global?.principles?.trim()) rules.push({ title: global.principles.trim(), detail: '表达原则' });
     if (global?.boundaries?.trim()) rules.push({ title: global.boundaries.trim(), detail: '硬边界' });
     return rules.slice(0, 6);
   }, [global]);
 
+  const visibleGlobalRules = globalRules.slice(0, 4);
   const whitelistCount =
     (policy?.profile.direct_whitelist.length ?? 0) + (policy?.profile.group_whitelist.length ?? 0);
   const sampleCount = samples.length;
@@ -202,12 +206,12 @@ export function TwinOverview({
                 <div className="twin-overview-panel-head">
                   <h2>全局习惯</h2>
                   <span className="badge neutral">默认作用于新联系人</span>
-                  <button className="button small" type="button" onClick={onOpenAdvanced}>管理</button>
+                  <button className="button small" type="button" onClick={onOpenAdvanced}>查看全部</button>
                 </div>
                 <div className="twin-rule-list">
                   {globalRules.length === 0 ? (
                     <div className="empty-state compact">尚未保存全局习惯。初始化或使用中纠正后会出现在这里。</div>
-                  ) : globalRules.map((rule) => (
+                  ) : visibleGlobalRules.map((rule) => (
                     <div className="twin-rule-row" key={`${rule.detail}-${rule.title}`}>
                       <span className="twin-rule-icon"><Sparkles size={12} strokeWidth={1.8} /></span>
                       <div>
@@ -282,19 +286,9 @@ export function TwinOverview({
               <h2>关系图</h2>
               <span>{Math.max(nodes.length - 1, 0)} 个对象</span>
             </div>
-            <div className="twin-graph-mini" aria-hidden="true">
-              <svg viewBox="0 0 260 120">
-                <line x1="130" y1="60" x2="58" y2="28" />
-                <line x1="130" y1="60" x2="48" y2="92" />
-                <line x1="130" y1="60" x2="204" y2="27" />
-                <line x1="130" y1="60" x2="214" y2="91" />
-                <circle cx="130" cy="60" r="20" className="owner" />
-                <text x="130" y="63" textAnchor="middle">我</text>
-                <circle cx="58" cy="28" r="13" /><text x="58" y="31" textAnchor="middle">李总</text>
-                <circle cx="48" cy="92" r="13" /><text x="48" y="95" textAnchor="middle">张三</text>
-                <circle cx="204" cy="27" r="14" /><text x="204" y="30" textAnchor="middle">项目群</text>
-                <circle cx="214" cy="91" r="13" /><text x="214" y="94" textAnchor="middle">王敏</text>
-              </svg>
+            <div className="twin-graph-summary">
+              <span>{Math.max(nodes.length - 1, 0)} 个对象</span>
+              <small>已进入关系图</small>
             </div>
             <button className="twin-side-link" type="button" onClick={onOpenGraph}>
               <Network size={13} strokeWidth={1.8} />

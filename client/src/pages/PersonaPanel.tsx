@@ -9,6 +9,7 @@ import {
   PanelRightOpen,
   RotateCcw,
   Search,
+  Settings2,
   Sparkles,
   UserRound,
 } from 'lucide-react';
@@ -21,11 +22,13 @@ import type {
   GlobalPersona,
   MemoryNode,
   PersonaBootstrap,
+  PersonaBootstrapConfig,
   PersonaVersionSummary,
   StyleSample,
   Task,
 } from '../lib/types';
 import { useToast } from '../hooks/toastContext';
+import { Modal } from '../components/Modal';
 import { SimulationPanel } from './SimulationPanel';
 
 interface PersonaPanelProps {
@@ -50,6 +53,30 @@ type PersonaTab = 'style' | 'samples' | 'modes' | 'tests';
 type SampleMode = 'quick' | 'standard' | 'full' | 'custom';
 
 const RELATIONSHIPS = ['领导', '同事', '跨团队', '客户', '朋友', '其他'];
+const DEFAULT_BOOTSTRAP_CONVERSATION_LIMIT = 20;
+const DEFAULT_BOOTSTRAP_MESSAGE_LIMIT = 30;
+
+interface BootstrapConfigDraft {
+  conversationLimit: string;
+  messageLimit: string;
+  personalPreferences: string;
+}
+
+function defaultBootstrapConfigDraft(): BootstrapConfigDraft {
+  return {
+    conversationLimit: String(DEFAULT_BOOTSTRAP_CONVERSATION_LIMIT),
+    messageLimit: String(DEFAULT_BOOTSTRAP_MESSAGE_LIMIT),
+    personalPreferences: '',
+  };
+}
+
+function parsePositiveInteger(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 0xffff_ffff) return null;
+  return parsed;
+}
 
 function hasProfileContent(profile: ConversationProfile | null): boolean {
   return Boolean(profile?.relationship || profile?.tone || profile?.notes);
@@ -85,6 +112,7 @@ function emptyPersona(): GlobalPersona {
     signature: '',
     style_rules: [],
     avoid_phrases: [],
+    personal_preferences: '',
   };
 }
 
@@ -102,6 +130,10 @@ export function PersonaPanel({
   const [conversationId, setConversationId] = useState(initialConversationId ?? '');
   const [profile, setProfile] = useState<ConversationProfile | null>(null);
   const [bootstrap, setBootstrap] = useState<PersonaBootstrap | null>(null);
+  const [bootstrapConfigOpen, setBootstrapConfigOpen] = useState(false);
+  const [bootstrapDraftOpen, setBootstrapDraftOpen] = useState(false);
+  const [bootstrapConfigDraft, setBootstrapConfigDraft] = useState<BootstrapConfigDraft>(defaultBootstrapConfigDraft);
+  const [bootstrapConfigError, setBootstrapConfigError] = useState('');
   const [samples, setSamples] = useState<StyleSample[]>([]);
   const [versions, setVersions] = useState<PersonaVersionSummary[]>([]);
   const [policy, setPolicy] = useState<AutoReplyPolicyView | null>(null);
@@ -344,13 +376,51 @@ export function PersonaPanel({
   const ownerFragmentRate = stats?.owner_fragment_rate ?? 0;
   const ownerMessages = stats?.owner_messages ?? 0;
 
-  async function startBootstrap() {
+  function currentBootstrapConfig(): PersonaBootstrapConfig {
+    return {
+      conversation_limit: bootstrap?.conversation_limit ?? DEFAULT_BOOTSTRAP_CONVERSATION_LIMIT,
+      message_limit: bootstrap?.message_limit ?? DEFAULT_BOOTSTRAP_MESSAGE_LIMIT,
+      personal_preferences: bootstrap?.personal_preferences || persona?.personal_preferences || '',
+    };
+  }
+
+  function openBootstrapConfig() {
+    const current = currentBootstrapConfig();
+    setBootstrapConfigDraft({
+      conversationLimit: String(current.conversation_limit),
+      messageLimit: String(current.message_limit),
+      personalPreferences: current.personal_preferences,
+    });
+    setBootstrapConfigError('');
+    setBootstrapConfigOpen(true);
+  }
+
+  function submitBootstrapConfig() {
+    const conversationLimit = parsePositiveInteger(bootstrapConfigDraft.conversationLimit);
+    const messageLimit = parsePositiveInteger(bootstrapConfigDraft.messageLimit);
+    if (conversationLimit === null || messageLimit === null) {
+      setBootstrapConfigError('会话数量和每个会话的消息数量必须填写大于 0 的整数。');
+      return;
+    }
+    setBootstrapConfigError('');
+    setBootstrapConfigOpen(false);
+    void startBootstrap({
+      conversation_limit: conversationLimit,
+      message_limit: messageLimit,
+      personal_preferences: bootstrapConfigDraft.personalPreferences.trim(),
+    });
+  }
+
+  async function startBootstrap(config: PersonaBootstrapConfig) {
     if (busy) return;
     setBusy(true);
     try {
-      await api.startPersonaBootstrap();
+      await api.startPersonaBootstrap(config);
       setBootstrap({
         status: 'running',
+        conversation_limit: config.conversation_limit,
+        message_limit: config.message_limit,
+        personal_preferences: config.personal_preferences,
         stage: '准备读取聊天记录',
         sampled_conversations: 0,
         total_conversations: 0,
@@ -360,10 +430,35 @@ export function PersonaPanel({
       });
       toast('已开始根据聊天记录生成全局人设。');
     } catch (error) {
-      toast(error instanceof Error ? error.message : '启动失败');
+      const message = error instanceof Error ? error.message : '启动失败';
+      setBootstrap((current) => ({
+        ...(current ?? {
+          status: 'failed',
+          conversation_limit: config.conversation_limit,
+          message_limit: config.message_limit,
+          personal_preferences: config.personal_preferences,
+          stage: '启动失败',
+          sampled_conversations: 0,
+          total_conversations: 0,
+          sampled_messages: 0,
+          applied: false,
+          conversations: [],
+        }),
+        status: 'failed',
+        stage: '启动失败',
+        conversation_limit: config.conversation_limit,
+        message_limit: config.message_limit,
+        personal_preferences: config.personal_preferences,
+        error: message,
+      }));
+      toast(message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function retryBootstrap() {
+    void startBootstrap(currentBootstrapConfig());
   }
 
   async function applyBootstrap() {
@@ -617,6 +712,14 @@ export function PersonaPanel({
   }
 
   const bootstrapRunning = bootstrap?.status === 'running';
+  const bootstrapConfigSummary = bootstrap
+    ? `最近 ${bootstrap.conversation_limit} 个会话 · 每会话 ${bootstrap.message_limit} 条消息`
+    : `最近 ${DEFAULT_BOOTSTRAP_CONVERSATION_LIMIT} 个会话 · 每会话 ${DEFAULT_BOOTSTRAP_MESSAGE_LIMIT} 条消息`;
+  const bootstrapDraftConversationLimit = parsePositiveInteger(bootstrapConfigDraft.conversationLimit);
+  const bootstrapDraftMessageLimit = parsePositiveInteger(bootstrapConfigDraft.messageLimit);
+  const bootstrapDraftTotal = bootstrapDraftConversationLimit && bootstrapDraftMessageLimit
+    ? bootstrapDraftConversationLimit * bootstrapDraftMessageLimit
+    : null;
   const bootstrapProgress =
     bootstrap && bootstrap.total_conversations > 0
       ? Math.min(100, Math.round((bootstrap.sampled_conversations / bootstrap.total_conversations) * 100))
@@ -739,26 +842,49 @@ export function PersonaPanel({
               <h2>全局人设初始化</h2>
               <p>
                 {!bootstrap || bootstrap.status === 'idle'
-                  ? '首次使用会自动读取最近聊天生成全局人设；现在也可以手动开始。'
+                  ? `首次使用会自动读取最近聊天生成全局人设；当前设置：${bootstrapConfigSummary}。`
                   : bootstrapRunning
                     ? `${bootstrap.stage || '正在分析聊天记录'} · ${bootstrap.sampled_conversations}/${bootstrap.total_conversations || '?'} 个会话 · ${bootstrap.sampled_messages} 条消息`
                     : bootstrap.status === 'ready'
                       ? bootstrap.applied
                         ? `已根据 ${bootstrap.sampled_conversations} 个会话、${bootstrap.sampled_messages} 条消息自动生成并应用。`
                         : '草案已生成，尚未应用到当前全局人设。'
-                      : bootstrap.error || '生成失败，可以重试。'}
+                      : `${bootstrap.error || '生成失败，可以重试。'} · ${bootstrapConfigSummary}`}
               </p>
             </div>
             <div className="persona-bootstrap-actions">
               {bootstrapRunning ? <span className="badge neutral">生成中</span> : null}
-              {!bootstrap || bootstrap.status === 'idle' || bootstrap.status === 'failed' ? (
-                <button className="button small primary" type="button" onClick={() => void startBootstrap()} disabled={busy}>
-                  {busy ? '启动中…' : '从聊天记录生成'}
+              {!bootstrap || bootstrap.status === 'idle' ? (
+                <button className="button small primary" type="button" onClick={openBootstrapConfig} disabled={busy}>
+                  <Settings2 size={12} />
+                  {busy ? '启动中…' : '配置并初始化'}
                 </button>
               ) : null}
+              {bootstrap?.status === 'failed' ? (
+                <>
+                  <button className="button small primary" type="button" onClick={retryBootstrap} disabled={busy}>
+                    <RotateCcw size={12} />
+                    {busy ? '启动中…' : '重试'}
+                  </button>
+                  <button className="button small" type="button" onClick={openBootstrapConfig} disabled={busy}>
+                    修改设置
+                  </button>
+                </>
+              ) : null}
               {bootstrap?.status === 'ready' && !bootstrap.applied ? (
-                <button className="button small primary" type="button" onClick={() => void applyBootstrap()} disabled={busy}>
-                  应用草案
+                <>
+                  <button className="button small" type="button" onClick={() => setBootstrapDraftOpen(true)} disabled={busy}>
+                    查看草案
+                  </button>
+                  <button className="button small primary" type="button" onClick={() => void applyBootstrap()} disabled={busy}>
+                    应用草案
+                  </button>
+                </>
+              ) : null}
+              {bootstrap?.status === 'ready' && bootstrap.applied ? (
+                <button className="button small" type="button" onClick={openBootstrapConfig} disabled={busy}>
+                  <RotateCcw size={12} />
+                  重新初始化
                 </button>
               ) : null}
             </div>
@@ -864,6 +990,7 @@ export function PersonaPanel({
                       <label className="field-label">常用表达<textarea className="field-area" rows={2} value={persona.signature} onChange={(event) => setPersona({ ...persona, signature: event.target.value })} /></label>
                       <label className="field-label">具体表达规则<textarea className="field-area" rows={3} value={(persona.style_rules ?? []).join('\n')} onChange={(event) => setPersona({ ...persona, style_rules: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) })} /></label>
                       <label className="field-label">禁止表达<textarea className="field-area" rows={2} value={(persona.avoid_phrases ?? []).join('\n')} onChange={(event) => setPersona({ ...persona, avoid_phrases: event.target.value.split('\n').map((value) => value.trim()).filter(Boolean) })} /></label>
+                      <label className="field-label">个人偏好<textarea className="field-area" rows={3} value={persona.personal_preferences ?? ''} onChange={(event) => setPersona({ ...persona, personal_preferences: event.target.value })} /></label>
                       <div className="persona-form-actions"><button className="button small" type="button" onClick={() => setEditingPersona(false)}>取消</button><button className="button small primary" type="button" onClick={() => void savePersona()} disabled={saving}>{saving ? '保存中…' : '保存人设'}</button></div>
                     </div>
                   ) : null}
@@ -1091,6 +1218,117 @@ export function PersonaPanel({
           </div>
         </div>
       </aside>
+
+      <Modal
+        open={bootstrapDraftOpen}
+        title="全局人设草案"
+        confirmLabel="关闭"
+        cancelLabel="返回"
+        onConfirm={() => setBootstrapDraftOpen(false)}
+        onCancel={() => setBootstrapDraftOpen(false)}
+      >
+        <div className="bootstrap-draft">
+          <div className="bootstrap-draft-summary">
+            <span>已读取 {bootstrap?.sampled_conversations ?? 0} 个会话</span>
+            <span>{bootstrap?.sampled_messages ?? 0} 条消息</span>
+            <span>{bootstrap?.conversations.length ?? 0} 个会话画像</span>
+          </div>
+          <section className="bootstrap-draft-section">
+            <h3>全局人设</h3>
+            <div className="bootstrap-draft-grid">
+              <div><span>名字</span><strong>{bootstrap?.global?.name || '未命名'}</strong></div>
+              <div><span>语气基线</span><strong>{bootstrap?.global?.tone || '—'}</strong></div>
+              <div><span>沟通原则</span><strong>{bootstrap?.global?.principles || '—'}</strong></div>
+              <div><span>硬边界</span><strong>{bootstrap?.global?.boundaries || '—'}</strong></div>
+              <div><span>常用表达</span><strong>{bootstrap?.global?.signature || '—'}</strong></div>
+              <div><span>个人偏好</span><strong>{bootstrap?.global?.personal_preferences || '—'}</strong></div>
+            </div>
+            <div className="persona-tag-row">
+              {(bootstrap?.global?.style_rules ?? []).map((rule) => <span className="persona-tag" key={`draft-rule-${rule}`}>{rule}</span>)}
+              {(bootstrap?.global?.avoid_phrases ?? []).map((phrase) => <span className="persona-tag danger" key={`draft-avoid-${phrase}`}>{phrase}</span>)}
+            </div>
+          </section>
+          <section className="bootstrap-draft-section">
+            <h3>会话画像 · {bootstrap?.conversations.length ?? 0} 个</h3>
+            <div className="bootstrap-draft-conversations">
+              {(bootstrap?.conversations ?? []).map((item) => (
+                <div className="bootstrap-draft-conversation" key={item.conversation_id}>
+                  <div><strong>{item.conversation_name || '未命名联系人'}</strong><span>{item.relationship || '其他'}</span></div>
+                  <p>{item.tone || '—'}</p>
+                  {item.notes ? <small>{item.notes}</small> : null}
+                </div>
+              ))}
+              {!bootstrap?.conversations.length ? <div className="empty-state compact">没有生成会话画像。</div> : null}
+            </div>
+          </section>
+        </div>
+      </Modal>
+
+      <Modal
+        open={bootstrapConfigOpen}
+        title="配置全局人设初始化"
+        confirmLabel="开始初始化"
+        busy={busy}
+        onConfirm={submitBootstrapConfig}
+        onCancel={() => setBootstrapConfigOpen(false)}
+      >
+        <div className="bootstrap-config-form">
+          <label className="field-label">
+            会话数量
+            <input
+              className="field-input"
+              type="number"
+              min="1"
+              step="1"
+              list="bootstrap-conversation-presets"
+              value={bootstrapConfigDraft.conversationLimit}
+              onChange={(event) => setBootstrapConfigDraft((current) => ({ ...current, conversationLimit: event.target.value }))}
+            />
+            <datalist id="bootstrap-conversation-presets">
+              <option value="10" />
+              <option value="20" />
+              <option value="50" />
+            </datalist>
+          </label>
+          <p className="form-hint">可选择常用值，也可以直接填写任意正整数；不会自动截断。</p>
+
+          <label className="field-label">
+            每个会话消息数
+            <input
+              className="field-input"
+              type="number"
+              min="1"
+              step="1"
+              list="bootstrap-message-presets"
+              value={bootstrapConfigDraft.messageLimit}
+              onChange={(event) => setBootstrapConfigDraft((current) => ({ ...current, messageLimit: event.target.value }))}
+            />
+            <datalist id="bootstrap-message-presets">
+              <option value="20" />
+              <option value="30" />
+              <option value="50" />
+            </datalist>
+          </label>
+          <p className="form-hint">
+            {bootstrapDraftTotal === null
+              ? '填写有效数量后显示预计读取总量。'
+              : `预计最多读取 ${bootstrapDraftTotal.toLocaleString('zh-CN')} 条消息。`}
+          </p>
+
+          <label className="field-label">
+            个人偏好
+            <textarea
+              className="field-area"
+              rows={4}
+              placeholder="例如：称呼我老李；回复先给结论；少用表情；不要替我承诺时间、价格和合同条款。"
+              value={bootstrapConfigDraft.personalPreferences}
+              onChange={(event) => setBootstrapConfigDraft((current) => ({ ...current, personalPreferences: event.target.value }))}
+            />
+          </label>
+          <p className="form-hint">个人偏好优先于历史学习，重新初始化时不会自动覆盖。</p>
+          {bootstrapConfigError ? <p className="form-error" role="alert">{bootstrapConfigError}</p> : null}
+        </div>
+      </Modal>
     </div>
   );
 }

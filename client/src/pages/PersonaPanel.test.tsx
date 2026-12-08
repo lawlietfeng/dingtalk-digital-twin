@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { TwinApi } from '../lib/api';
 import { ConfirmContext } from '../hooks/useConfirm';
@@ -40,6 +40,9 @@ const api = {
   }),
   getPersonaBootstrap: vi.fn().mockResolvedValue({
     status: 'idle',
+    conversation_limit: 20,
+    message_limit: 30,
+    personal_preferences: '',
     stage: '',
     sampled_conversations: 0,
     total_conversations: 0,
@@ -84,6 +87,7 @@ const api = {
     notes: '先给结论',
   }),
   latestConversationProfileJob: vi.fn().mockResolvedValue(null),
+  startPersonaBootstrap: vi.fn().mockResolvedValue({ status: 'started' }),
   calibrationDraft: vi.fn().mockResolvedValue({ draft: '行，记着点。', model: 'test-model' }),
   saveCalibrationSample: vi.fn().mockResolvedValue({ saved: true, style_sample_count: 19 }),
   recordAutoReplySimulation: vi.fn().mockResolvedValue({}),
@@ -186,6 +190,117 @@ describe('PersonaPanel', () => {
       });
     });
   });
+  it('初始化前可以配置会话范围和个人偏好', async () => {
+    render(
+      <PersonaPanel
+        api={api}
+        nodes={nodes}
+        tasks={[]}
+        initialConversationId="cid-chen"
+        onBack={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '配置并初始化' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('会话数量'), { target: { value: '37' } });
+    fireEvent.change(within(dialog).getByLabelText('每个会话消息数'), { target: { value: '64' } });
+    fireEvent.change(within(dialog).getByLabelText('个人偏好'), { target: { value: '称呼我老李；先给结论。' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '开始初始化' }));
+
+    await waitFor(() => {
+      expect(api.startPersonaBootstrap).toHaveBeenCalledWith({
+        conversation_limit: 37,
+        message_limit: 64,
+        personal_preferences: '称呼我老李；先给结论。',
+      });
+    });
+  });
+
+  it('生成完成后可以查看草案内容', async () => {
+    vi.mocked(api.getPersonaBootstrap).mockResolvedValueOnce({
+      status: 'ready',
+      conversation_limit: 20,
+      message_limit: 30,
+      personal_preferences: '先给结论。',
+      stage: '人设草案已生成',
+      sampled_conversations: 2,
+      total_conversations: 2,
+      sampled_messages: 48,
+      applied: false,
+      global: {
+        name: '林锋',
+        tone: '短句、直接',
+        principles: '先结论',
+        boundaries: '不承诺',
+        signature: '好 / ok',
+        style_rules: ['短句'],
+        avoid_phrases: ['收到'],
+        personal_preferences: '先给结论。',
+      },
+      conversations: [
+        {
+          conversation_id: 'cid-chen',
+          conversation_name: 'Asher 陈康',
+          relationship: '同事',
+          tone: '熟人互损',
+          notes: '先给结论',
+        },
+      ],
+    });
+
+    render(
+      <PersonaPanel
+        api={api}
+        nodes={nodes}
+        tasks={[]}
+        initialConversationId="cid-chen"
+        onBack={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '查看草案' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('全局人设草案');
+    expect(screen.getByText('熟人互损')).toBeInTheDocument();
+    expect(screen.getByText('先给结论。')).toBeInTheDocument();
+  });
+
+  it('初始化失败后重试复用上次配置', async () => {
+    vi.mocked(api.getPersonaBootstrap).mockResolvedValueOnce({
+      status: 'failed',
+      conversation_limit: 31,
+      message_limit: 77,
+      personal_preferences: '称呼我老李；先给结论。',
+      stage: '生成失败',
+      sampled_conversations: 0,
+      total_conversations: 0,
+      sampled_messages: 0,
+      applied: false,
+      conversations: [],
+      error: '模型超时',
+    });
+
+    render(
+      <PersonaPanel
+        api={api}
+        nodes={nodes}
+        tasks={[]}
+        initialConversationId="cid-chen"
+        onBack={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }));
+
+    await waitFor(() => {
+      expect(api.startPersonaBootstrap).toHaveBeenCalledWith({
+        conversation_limit: 31,
+        message_limit: 77,
+        personal_preferences: '称呼我老李；先给结论。',
+      });
+    });
+  });
+
   it('已保存画像优先显示名称，不展示原始会话 id', async () => {
     render(
       <PersonaPanel

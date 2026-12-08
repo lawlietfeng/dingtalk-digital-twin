@@ -19,6 +19,35 @@ pub enum LearningChoice {
 
 pub type LearningSources = HashMap<String, Vec<String>>;
 
+fn default_bootstrap_conversation_limit() -> u32 {
+    20
+}
+
+fn default_bootstrap_message_limit() -> u32 {
+    30
+}
+
+/// 全局人设初始化任务的可配置范围。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersonaBootstrapConfig {
+    #[serde(default = "default_bootstrap_conversation_limit")]
+    pub conversation_limit: u32,
+    #[serde(default = "default_bootstrap_message_limit")]
+    pub message_limit: u32,
+    #[serde(default)]
+    pub personal_preferences: String,
+}
+
+impl Default for PersonaBootstrapConfig {
+    fn default() -> Self {
+        Self {
+            conversation_limit: default_bootstrap_conversation_limit(),
+            message_limit: default_bootstrap_message_limit(),
+            personal_preferences: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GlobalPersona {
     #[serde(default)]
@@ -35,6 +64,9 @@ pub struct GlobalPersona {
     pub style_rules: Vec<String>,
     #[serde(default)]
     pub avoid_phrases: Vec<String>,
+    /// 用户明确填写的个人偏好，优先级高于历史学习结果。
+    #[serde(default)]
+    pub personal_preferences: String,
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -53,6 +85,7 @@ impl GlobalPersona {
             && self.signature.trim().is_empty()
             && self.style_rules.is_empty()
             && self.avoid_phrases.is_empty()
+            && self.personal_preferences.trim().is_empty()
     }
 }
 
@@ -257,6 +290,7 @@ impl PersonaStore {
             && global.principles == bootstrap.principles
             && global.boundaries == bootstrap.boundaries
             && global.signature == bootstrap.signature
+            && global.personal_preferences == bootstrap.personal_preferences
             && self.has_exclusions()
     }
 
@@ -458,6 +492,12 @@ fn default_bootstrap_status() -> String {
 pub struct PersonaBootstrap {
     #[serde(default = "default_bootstrap_status")]
     pub status: String,
+    #[serde(default = "default_bootstrap_conversation_limit")]
+    pub conversation_limit: u32,
+    #[serde(default = "default_bootstrap_message_limit")]
+    pub message_limit: u32,
+    #[serde(default)]
+    pub personal_preferences: String,
     #[serde(default)]
     pub stage: String,
     #[serde(default)]
@@ -484,6 +524,9 @@ impl Default for PersonaBootstrap {
     fn default() -> Self {
         Self {
             status: default_bootstrap_status(),
+            conversation_limit: default_bootstrap_conversation_limit(),
+            message_limit: default_bootstrap_message_limit(),
+            personal_preferences: String::new(),
             stage: String::new(),
             sampled_conversations: 0,
             total_conversations: 0,
@@ -494,6 +537,16 @@ impl Default for PersonaBootstrap {
             applied: false,
             global: None,
             conversations: Vec::new(),
+        }
+    }
+}
+
+impl PersonaBootstrap {
+    pub fn config(&self) -> PersonaBootstrapConfig {
+        PersonaBootstrapConfig {
+            conversation_limit: self.conversation_limit,
+            message_limit: self.message_limit,
+            personal_preferences: self.personal_preferences.clone(),
         }
     }
 }
@@ -538,7 +591,7 @@ impl PersonaBootstrapStore {
     }
 
     /// 原子地进入 running 状态；已有任务运行时返回 false。
-    pub fn try_begin(&self, stage: &str) -> Result<bool, String> {
+    pub fn try_begin(&self, stage: &str, config: PersonaBootstrapConfig) -> Result<bool, String> {
         let mut data = self.data.write().map_err(|error| error.to_string())?;
         if data.status == "running" {
             // 进程崩溃会留下 running 状态，超过 30 分钟视为失效，允许重新开始。
@@ -552,6 +605,9 @@ impl PersonaBootstrapStore {
         }
         *data = PersonaBootstrap {
             status: "running".to_string(),
+            conversation_limit: config.conversation_limit.max(1),
+            message_limit: config.message_limit.max(1),
+            personal_preferences: config.personal_preferences.trim().to_string(),
             stage: stage.to_string(),
             started_at: Some(Utc::now()),
             ..PersonaBootstrap::default()
@@ -647,8 +703,27 @@ mod tests {
             Utc::now().timestamp_nanos_opt().unwrap_or_default()
         ));
         let store = PersonaBootstrapStore::open(&path);
-        assert!(store.try_begin("准备").unwrap());
-        assert!(!store.try_begin("重复").unwrap());
+        assert!(
+            store
+                .try_begin(
+                    "准备",
+                    PersonaBootstrapConfig {
+                        conversation_limit: 12,
+                        message_limit: 45,
+                        personal_preferences: "先给结论".to_string(),
+                    },
+                )
+                .unwrap()
+        );
+        let running = store.snapshot();
+        assert_eq!(running.conversation_limit, 12);
+        assert_eq!(running.message_limit, 45);
+        assert_eq!(running.personal_preferences, "先给结论");
+        assert!(
+            !store
+                .try_begin("重复", PersonaBootstrapConfig::default())
+                .unwrap()
+        );
         store.set_stage("分析会话", 2, 5, 20).unwrap();
         let finished = store
             .finish(

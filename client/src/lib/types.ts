@@ -317,6 +317,7 @@ export interface GlobalPersona {
   signature: string;
   style_rules?: string[];
   avoid_phrases?: string[];
+  personal_preferences?: string;
   updated_at?: string | null;
 }
 
@@ -342,8 +343,17 @@ export interface PersonaBundle {
   conversations: ConversationProfile[];
 }
 
+export interface PersonaBootstrapConfig {
+  conversation_limit: number;
+  message_limit: number;
+  personal_preferences: string;
+}
+
 export interface PersonaBootstrap {
   status: 'idle' | 'running' | 'ready' | 'failed' | string;
+  conversation_limit: number;
+  message_limit: number;
+  personal_preferences: string;
   stage: string;
   sampled_conversations: number;
   total_conversations: number;

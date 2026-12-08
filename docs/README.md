@@ -24,8 +24,9 @@
 | 架构 | Windows x64；macOS arm64 / x86_64 |
 | 长期存储 | SQLCipher + AES-GCM 媒体 + 当前账号搜索 + 加密导出/增量导入；2026-12-01 已验收 |
 | Rust 测试 | 144 项通过，其中 `twin-service` 122 项 |
-| 前端测试 | Vitest 74 项通过 |
+| 前端测试 | Vitest 78 项通过 |
 | 前端覆盖率 | 以最新 `npm run test:coverage` 输出为准 |
+| UI 可读性 | 所有可见文字最小 12px；正文 15px；系统 sans 字体基线 |
 | Windows 自动验证 | `scripts/verify-v02.ps1`，48 个断言 |
 | Codex | `0.171.0-alpha.13.2` |
 | Windows DWS | `v1.0.70` |

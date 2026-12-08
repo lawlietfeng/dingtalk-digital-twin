@@ -1,7 +1,7 @@
 # 文档索引与维护规则
 
 状态：当前事实
-最后核对：2026-12-01
+最后核对：2026-12-08
 适用版本：`v0.1.1` 开发者预览版
 
 ## 1. 文档状态
@@ -19,12 +19,12 @@
 | 项目 | 当前值 |
 |---|---|
 | 版本 | `v0.1.1` 开发者预览版 |
-| 分支 | `main` |
+| 分支 | `codex/product-ia-v2` |
 | 平台 | Windows 桌面预览、macOS 11.0+ 桌面预览 |
 | 架构 | Windows x64；macOS arm64 / x86_64 |
 | 长期存储 | SQLCipher + AES-GCM 媒体 + 当前账号搜索 + 加密导出/增量导入；2026-12-01 已验收 |
-| Rust 测试 | 139 项通过，其中 `twin-service` 117 项 |
-| 前端测试 | Vitest 65 项通过 |
+| Rust 测试 | 144 项通过，其中 `twin-service` 122 项 |
+| 前端测试 | Vitest 74 项通过 |
 | 前端覆盖率 | 以最新 `npm run test:coverage` 输出为准 |
 | Windows 自动验证 | `scripts/verify-v02.ps1`，48 个断言 |
 | Codex | `0.171.0-alpha.13.2` |
@@ -101,6 +101,7 @@
 - [2026-11-30 完整交接归档](archive/2026-11-30-handoff-full.md)
 - [2026-12-01 长期存储验收归档](archive/2026-12-01-storage-acceptance.md)
 - [2026-11-27 关系模型与图谱记录](archive/2026-11-27-relationship-graph-record.md)
+- [2026-12-08 产品信息架构 v2 调整记录](archive/2026-12-08-product-ia-v2-record.md)
 
 ## 5. 维护规则
 

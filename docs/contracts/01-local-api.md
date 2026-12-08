@@ -326,6 +326,7 @@ data        -> 客户端 payload
 
 ### 我的表达校准
 
+- `GET, PUT /api/v1/persona/conversation`：会话画像保存并返回 `conversation_name`；旧数据缺少名称时前端显示“未命名联系人”，不展示原始会话 ID。
 - `POST /api/v1/persona/calibration/draft`：根据测试场景生成一条不发送的中文草稿。
 - `POST /api/v1/persona/calibration/samples`：把用户确认的中文回复保存为高质量表达样本。
 - `GET /api/v1/persona/style-samples`：读取高质量表达样本，可按 `conversation_id` 筛选。

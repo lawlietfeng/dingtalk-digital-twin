@@ -322,6 +322,7 @@ export interface GlobalPersona {
 
 export interface ConversationProfile {
   conversation_id: string;
+  conversation_name?: string;
   relationship: string;
   tone: string;
   notes: string;

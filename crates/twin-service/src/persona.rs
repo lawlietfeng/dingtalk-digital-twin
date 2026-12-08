@@ -60,6 +60,9 @@ impl GlobalPersona {
 pub struct ConversationProfile {
     #[serde(default)]
     pub conversation_id: String,
+    /// 会话显示名称；旧数据为空时由前端回退为“未命名联系人”。
+    #[serde(default)]
+    pub conversation_name: String,
     #[serde(default)]
     pub relationship: String,
     #[serde(default)]
@@ -724,6 +727,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(profile.conversation_id, "c1");
+        assert!(profile.conversation_name.is_empty());
         assert!(profile.source.is_empty());
         assert_eq!(profile.message_count, 0);
     }

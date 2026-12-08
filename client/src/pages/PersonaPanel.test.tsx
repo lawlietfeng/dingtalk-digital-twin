@@ -28,7 +28,15 @@ const api = {
       style_rules: ['短句'],
       avoid_phrases: ['收到'],
     },
-    conversations: [],
+    conversations: [
+      {
+        conversation_id: 'cid-orphan',
+        conversation_name: '王敏',
+        relationship: '同事',
+        tone: '简洁',
+        notes: '项目协作',
+      },
+    ],
   }),
   getPersonaBootstrap: vi.fn().mockResolvedValue({
     status: 'idle',
@@ -178,4 +186,20 @@ describe('PersonaPanel', () => {
       });
     });
   });
+  it('已保存画像优先显示名称，不展示原始会话 id', async () => {
+    render(
+      <PersonaPanel
+        api={api}
+        nodes={nodes}
+        tasks={[]}
+        initialConversationId="cid-chen"
+        onBack={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('王敏')).toBeInTheDocument();
+    expect(screen.queryByText(/cid-orphan/)).not.toBeInTheDocument();
+    expect(screen.queryByText('已保存画像')).not.toBeInTheDocument();
+  });
+
 });

@@ -10290,6 +10290,7 @@ async fn apply_simulation_patches(
         .conversation(&session.conversation_id)
         .unwrap_or_else(|| ConversationProfile {
             conversation_id: session.conversation_id.clone(),
+            conversation_name: session.target_name.clone(),
             ..ConversationProfile::default()
         });
     for patch in session
@@ -10992,6 +10993,7 @@ async fn generate_conversation_profiles(
             };
             profiles.push(ConversationProfile {
                 conversation_id: matched.conversation_id.clone(),
+                conversation_name: matched.name.clone(),
                 relationship: normalize_relationship(&draft.relationship),
                 tone: draft.tone.trim().to_string(),
                 notes: if draft.notes.trim().is_empty() {
@@ -11886,6 +11888,7 @@ async fn synthesize_profile(
     };
     Ok(ConversationProfile {
         conversation_id: job.conversation_id.clone(),
+        conversation_name: job.conversation_name.clone(),
         relationship: normalize_relationship(&draft.relationship),
         tone,
         notes,

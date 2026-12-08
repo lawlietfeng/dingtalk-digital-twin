@@ -41,6 +41,7 @@ interface ConversationOption {
   id: string;
   label: string;
   kind: 'person' | 'group' | 'unknown';
+  relationship: string;
   lastMessageAt: string;
   profiled: boolean;
 }
@@ -224,6 +225,10 @@ export function PersonaPanel({
     () => new Set(profiles.map((item) => item.conversation_id)),
     [profiles],
   );
+  const profilesById = useMemo(
+    () => new Map(profiles.map((item) => [item.conversation_id, item])),
+    [profiles],
+  );
 
   const conversationOptions = useMemo<ConversationOption[]>(() => {
     const byId = new Map<string, ConversationOption>();
@@ -236,8 +241,9 @@ export function PersonaPanel({
         typeof node.properties?.last_message_at === 'string' ? node.properties.last_message_at : '';
       byId.set(id, {
         id,
-        label: node.label || '未命名会话',
+        label: node.label || profilesById.get(id)?.conversation_name || '未命名联系人',
         kind,
+        relationship: profilesById.get(id)?.relationship || '',
         lastMessageAt,
         profiled: profileIds.has(id),
       });
@@ -246,8 +252,9 @@ export function PersonaPanel({
       if (byId.has(item.conversation_id)) continue;
       byId.set(item.conversation_id, {
         id: item.conversation_id,
-        label: `已保存画像 · ${item.conversation_id.slice(0, 8)}`,
+        label: item.conversation_name || '未命名联系人',
         kind: 'unknown',
+        relationship: item.relationship || '',
         lastMessageAt: '',
         profiled: true,
       });
@@ -256,7 +263,7 @@ export function PersonaPanel({
       const byRecency = right.lastMessageAt.localeCompare(left.lastMessageAt);
       return byRecency !== 0 ? byRecency : left.label.localeCompare(right.label, 'zh-CN');
     });
-  }, [nodes, profileIds, profiles]);
+  }, [nodes, profileIds, profilesById, profiles]);
 
   useEffect(() => {
     if (!conversationId || conversationOptions.length === 0) return;
@@ -394,9 +401,13 @@ export function PersonaPanel({
 
   async function saveProfile() {
     if (!profile || !conversationId) return;
+    const displayName = conversationOptions.find((option) => option.id === conversationId)?.label
+      || profile.conversation_name
+      || '未命名联系人';
+    const payload = { ...profile, conversation_name: displayName };
     setSaving(true);
     try {
-      const saved = await api.saveConversationProfile(conversationId, profile);
+      const saved = await api.saveConversationProfile(conversationId, payload);
       setProfile(saved);
       setEditingProfile(false);
       await loadPersona();
@@ -645,7 +656,7 @@ export function PersonaPanel({
                 <span className="persona-side-avatar">{option.label.slice(0, 1)}</span>
                 <span className="persona-side-copy">
                   <span className="persona-side-name">{option.label}</span>
-                  <span className="persona-side-meta">{option.profiled ? '已画像 · 同事' : '未画像 · 同事'}</span>
+                  <span className="persona-side-meta">{option.relationship || '联系人'}</span>
                 </span>
                 {conversationId === option.id ? <span className="badge blue">当前</span> : null}
               </button>
@@ -672,10 +683,10 @@ export function PersonaPanel({
                 type="button"
                 onClick={() => selectConversation(option)}
               >
-                <span className="persona-side-avatar">?</span>
+                <span className="persona-side-avatar">{option.label.slice(0, 1)}</span>
                 <span className="persona-side-copy">
                   <span className="persona-side-name">{option.label}</span>
-                  <span className="persona-side-meta">已保存画像</span>
+                  <span className="persona-side-meta">{option.relationship || '联系人'}</span>
                 </span>
               </button>
             ))}
@@ -970,7 +981,7 @@ export function PersonaPanel({
                           }}
                         >
                           <span>{option.label}</span>
-                          <small>{option.kind === 'group' ? '群聊' : option.kind === 'person' ? '联系人' : '已保存画像'}</small>
+                          <small>{option.kind === 'group' ? '群聊' : '联系人'}</small>
                         </button>
                       )) : <div className="persona-select-empty">没有匹配的会话</div>}
                     </div>
